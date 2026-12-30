@@ -82,6 +82,8 @@ Never move or reuse a tag. A bad release is fixed by a new one.
 
 ## Checks
 
+Run them on the Node version in `.nvmrc`. CI and the release workflow read that file, so there is one place to change it.
+
     npm ci
     npm test
     npm run check-example
