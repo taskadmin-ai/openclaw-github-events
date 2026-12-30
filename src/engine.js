@@ -33,7 +33,7 @@ import {
  *   doneAt?: number, seenAt?: number, startedAt?: number, endedAt?: number, outcome?: "ok" | "error",
  *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
  *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
- *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean,
+ *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean, answered?: boolean,
  *   startFailures?: number, notBefore?: number,
  * }} Item
  */
@@ -526,6 +526,7 @@ export function createEngine(deps) {
     item.doneAt = now();
     item.attempt = 0;
     delete item.runId;
+    delete item.answered;
     markHandled(item);
     queue.delete(item.key);
     if (item.event === "review_requested" && !gaveUp && item.round >= settings.maxReviewRounds) item.checkLimit = true;
@@ -561,9 +562,12 @@ export function createEngine(deps) {
           item.endedAt = now();
         }
       }
-      if (item.event === "review_requested" && requestGone(item.key)) {
-        // The review is in, or the request was withdrawn. A run that still works keeps its
-        // slot until it ends: closing and reopening a pull request must not stack up runs.
+      // The review is in, or the request was withdrawn. That is remembered: the request can
+      // be back before the run has ended, and it is then a new round, not a review that failed.
+      if (item.event === "review_requested" && requestGone(item.key)) item.answered = true;
+      if (item.event === "review_requested" && item.answered) {
+        // A run that still works keeps its slot until it ends: closing and reopening a pull
+        // request must not stack up runs.
         if (item.outcome === undefined && item.runId) continue;
         await finish(item);
         continue;

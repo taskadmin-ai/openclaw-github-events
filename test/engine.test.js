@@ -580,6 +580,25 @@ test("a pull request that is closed and reopened does not stack up runs", async 
   assert.match(h.started[1].message, /round 2, attempt 1/);
 });
 
+test("a review that is requested again before its run has ended is a new round, not a failed one", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
+  h.gh.reviews = [{ n: 1 }]; await h.tick();  // requested, run 1 starts
+  h.gh.reviews = []; await h.tick();           // the review is in, the run still reports
+  h.gh.reviews = [{ n: 1 }]; await h.tick();  // the author asks again before the run has ended
+  assert.equal(h.started.length, 1, "one run at once");
+  h.end(); await h.tick(); await h.tick();     // the run ends, and the new request gets its turn
+  assert.equal(h.started.length, 2);
+  assert.match(h.started[1].message, /\(round 2, attempt 1\)/, "a new round with all its tries");
+
+  // The same again in the last round: the limit of two holds, and nothing is called a failure.
+  h.gh.reviews = []; await h.tick();
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.end(); for (let i = 0; i < 4; i += 1) await h.tick();
+  assert.equal(h.started.length, 2, "no third run");
+  assert.ok(h.paused().some((t) => /limit of 2 review rounds/.test(t)));
+  assert.ok(!h.paused().some((t) => /did not get done/.test(t)), "no review is reported as failed");
+});
+
 test("one failure run at a time, while other work goes on up to the limit", async () => {
   const h = harness(file(REVIEWS, NIGHTLY, DEPS), { maxInFlight: 3 });
   await h.tick();
