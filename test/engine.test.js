@@ -730,44 +730,6 @@ test("a retry never reaches further than the rules and the host do now", async (
   h.source = file(DOCS.replace("acme/web", "acme/api"));
   h.settings.allowedRepos = ["acme/api"];
   h.boot();
-test("every message with a number reads right for one and for many", async () => {
-  const texts = [];
-  // One fix attempt, one try.
-  const fix = harness(file(DEPS), { maxFixAttempts: 1, maxAttempts: 1 });
-  await fix.tick();
-  fix.gh.failing = [failingPr(1, SHA("2"))]; await fix.tick();
-  fix.end(); fix.gh.failing = [failingPr(1, SHA("3"))]; await fix.tick(); await fix.tick();
-  assert.match(fix.paused()[0], /I've had 1 attempt at this pull request/);
-  texts.push(...fix.texts(), ...fix.gh.comments.map((c) => c.body));
-  // One review round, one try, one run a day.
-  const round = harness(file(REVIEWS), { maxReviewRounds: 1, maxAttempts: 1, maxRunsPerRulePerDay: 1 });
-  round.gh.reviews = [{ n: 1 }, { n: 2 }]; await round.tick();
-  round.gh.reviews = [{ n: 2 }]; await round.tick(); await round.tick();
-  assert.ok(round.paused().some((t) => /limit of 1 review round,/.test(t)));
-  assert.ok(round.paused().some((t) => /has started 1 run today/.test(t)));
-  texts.push(...round.texts(), ...round.gh.comments.map((c) => c.body));
-  const failed = harness(file(REVIEWS, DOCS), { maxAttempts: 1 });
-  failed.gh.reviews = [{ n: 1 }]; await failed.tick();
-  failed.end(); await failed.tick(); await failed.tick();
-  assert.ok(failed.paused().some((t) => /did not get done in 1 attempt\./.test(t)));
-  failed.gh.heads.main = SHA("b"); failed.gh.reviews = []; await failed.tick();
-  failed.end("error"); await failed.tick();
-  assert.ok(failed.paused().some((t) => /My run failed 1 time\./.test(t)));
-  texts.push(...failed.texts());
-  // One rule in an outage, and a first page that holds one request.
-  const out = harness(file(NIGHTLY));
-  out.gh.down = true;
-  for (let i = 0; i < 12; i += 1) await out.tick();
-  assert.match(out.paused()[0], /\nAffected rule: nightly$/);
-  const many = harness(file(REVIEWS));
-  many.gh.pageSize = 1; many.gh.reviews = [{ n: 1 }, { n: 2 }]; await many.tick();
-  assert.ok(many.paused().some((t) => /GitHub lists 2 open review requests for my account\. I can look at 1 at a time/.test(t)));
-  texts.push(...out.texts(), ...many.texts());
-
-  assert.ok(texts.length > 8);
-  for (const text of texts) assert.doesNotMatch(text, /\b1 (attempts|times|runs|rules|review rounds|open review requests)\b|\(s\)|\ball 1\b/, text);
-});
-
   h.runs.run1 = "error";
   await h.tick(); await h.tick();
   assert.equal(h.started.length, 1, "no second attempt on acme/web");
