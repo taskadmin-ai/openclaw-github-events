@@ -144,11 +144,14 @@ export function pauseComment({ event, reason, marker }) {
  * holds only links and IDs that matched a strict pattern: no title, branch text, author or
  * log line.
  *
+ * `isNew` says that the opening message was posted just now. On Discord it then has no thread,
+ * and a message to it is refused, so the agent is told to create the thread and not to check.
+ *
  * @param {import("./sources.js").Candidate} c
- * @param {{ round: number, attempt: number, thread: { channel: string, target: string, messageId: string },
+ * @param {{ round: number, attempt: number, thread: { channel: string, target: string, messageId: string }, isNew: boolean,
  *   settings: import("./settings.js").Settings }} context
  */
-export function handoff(c, { round, attempt, thread, settings }) {
+export function handoff(c, { round, attempt, thread, isNew, settings }) {
   const lines = [`GitHub event ${c.event}, rule "${c.rule.name}".`];
   if (c.event === "review_requested") {
     lines.push(
@@ -169,8 +172,11 @@ export function handoff(c, { round, attempt, thread, settings }) {
 
   const where = `channel "${thread.channel}", target "${thread.target}"`;
   if (thread.channel === "discord") {
+    const create = `with the message tool: action "thread-create", that target and messageId, threadName "${c.rule.name}: ${c.label}"`;
     lines.push(
-      `The opening message is already posted: ${where}, message ID ${thread.messageId}. If it has no thread yet, create one first with the message tool: action "thread-create", that target and messageId, threadName "${c.rule.name}: ${c.label}".`,
+      `The opening message is already posted: ${where}, message ID ${thread.messageId}. ${isNew
+        ? `It has no thread yet. Before you read or post anything there, create the thread ${create}.`
+        : `If it has no thread yet, create one first ${create}.`}`,
       `Do all reporting in that thread with the message tool: channel "discord", target "channel:${thread.messageId}". Post nothing outside it. Wrap links in angle brackets.`,
     );
   } else {
