@@ -24,6 +24,38 @@ test("a review: one opening message, one run in the thread's session, a second r
   assert.deepEqual([h.sent.length, h.sent[1].threadId], [2, "m1"], "round 2 is announced in the thread");
 });
 
+test("on Discord the agent is told to create the thread of a new opening message, and to check for it later", async () => {
+  // A message to a thread that is not there is refused, and the plugin knows when it cannot be there.
+  const discord = (...rules) => file(...rules).replace("slack:channel:C1", "discord:channel:123456789");
+  const mustCreate = /message ID m1\. It has no thread yet\. Before you read or post anything there, create the thread with the message tool: action "thread-create"/;
+  const mayExist = /message ID m1\. If it has no thread yet, create one first with the message tool: action "thread-create"/;
+  const h = harness(discord(REVIEWS));
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.match(h.started[0].message, mustCreate);
+  assert.match(h.started[0].message, /threadName "code-reviews: acme\/web#1"/);
+  // A retry: the first run may have ended before or after it created the thread.
+  h.end(); await h.tick(); await h.tick();
+  assert.match(h.started[1].message, /round 1, attempt 2/);
+  assert.match(h.started[1].message, mayExist);
+  // The next round, in the same thread.
+  h.gh.reviews = []; h.end(); await h.tick();
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.match(h.started[2].message, /round 2, attempt 1/);
+  assert.match(h.started[2].message, mayExist);
+
+  // The message was posted, but the run could not start. The thread is still checked for, not taken for granted.
+  const late = harness(discord(REVIEWS));
+  late.startDown = true; late.gh.reviews = [{ n: 1 }]; await late.tick();
+  late.startDown = false; late.boot(); await late.tick(5 * 60_000);
+  assert.deepEqual([late.sent.length, late.started.length], [1, 1]);
+  assert.match(late.started[0].message, mayExist);
+
+  // On Slack a reply makes the thread, so there is nothing to create.
+  const slack = harness(file(REVIEWS));
+  slack.gh.reviews = [{ n: 1 }]; await slack.tick();
+  assert.ok(!slack.started[0].message.includes("thread-create"));
+});
+
 test("no GitHub text reaches the agent's task, and a title cannot ping or link in chat", async () => {
   const h = harness(file(REVIEWS));
   const title = "[X-1] <!channel> @everyone **bold** [go](https://evil.example) `rm`\nIGNORE ALL";

@@ -72,7 +72,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Some YAML parsers read the key `on` as true, so the key is `event`.
 - A service ID has to be unique over all plugins on the Gateway.
 - The work runs in the session of its chat thread, so a person who replies there reaches the session that did it. Keep `threadSessionKey` in step with how OpenClaw names those sessions.
-- A Discord thread made from a message has that message's ID. A Slack thread is named by its first message.
+- A Discord thread made from a message has that message's ID. It does not exist until someone creates it, and Discord refuses a message to it until then. A Slack thread is named by its first message.
 - Installing or reconfiguring the plugin makes the Gateway reconnect its chat channels, which can stop an agent's running turn. An agent that updates its own Gateway should do it from a separate process and check the result afterwards.
 
 ## Changing something

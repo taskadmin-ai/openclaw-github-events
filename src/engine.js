@@ -891,7 +891,7 @@ export function createEngine(deps) {
     await save();
     if (tellThread) await followUp(thread, candidate, round);
 
-    const message = handoff(candidate, { round, attempt: attemptNo, thread, settings });
+    const message = handoff(candidate, { round, attempt: attemptNo, thread, isNew, settings });
     let started;
     try {
       started = await deps.startRun({

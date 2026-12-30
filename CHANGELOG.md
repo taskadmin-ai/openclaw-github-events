@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.1.3
+
+- On Discord, the agent is told that a new opening message has no thread yet and that it has to create it before anything else. It used to be told to create one "if it has no thread yet", and sometimes posted first. Discord refused that message, and the agent then created the thread and posted again.
+
 ## 0.1.2
 
 - Branch names in the opening lines are inline code, so they stand out: `main` updated in acme/web. So are the names in a "Nothing to watch" or "Rule refused" message, which showed their backticks as plain characters before. Only an ordinary name gets this. A name with any other character in it is plain text as before, and so is every pull request title.
