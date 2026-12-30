@@ -104,17 +104,17 @@ function stringList(value, pattern, field, example) {
  */
 function parseRule(raw, fallback, allowedRepos) {
   if (typeof raw.event !== "string" || !Object.hasOwn(EVENT_FIELDS, raw.event)) {
-    return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).join(", ")}` };
+    return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).map((name) => `\`${name}\``).join(", ")}` };
   }
   /** @type {keyof typeof EVENT_FIELDS} */ const event = raw.event;
   const extra = EVENT_FIELDS[event];
   const unknown = Object.keys(raw).find((k) => !COMMON_FIELDS.includes(k) && !(/** @type {string[]} */ (extra)).includes(k));
-  if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for ${raw.event}` };
+  if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for \`${raw.event}\`` };
 
   const repos = stringList(raw.repos, REPO, "repos", "acme/api");
   if (!repos.list) return { error: repos.error };
   for (const repo of repos.list) {
-    if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `${raw.event} needs exact repositories, not \`${repo}\`` };
+    if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `\`${raw.event}\` needs exact repositories, not \`${repo}\`` };
     if (!isRepoAllowed(repo, allowedRepos)) return { error: `\`${repo}\` is not a repository this agent's host allows` };
   }
 

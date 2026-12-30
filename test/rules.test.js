@@ -100,7 +100,7 @@ test("two pull request rules cannot share a pull request, or its fix attempts wo
 
 test("typos and wrong values are refused, not ignored", () => {
   refused(review("instruction: y"), /`instruction` is not a setting/);
-  refused(review("workflows: [a.yml]"), /`workflows` is not a setting for review_requested/);
+  refused(review("workflows: [a.yml]"), /`workflows` is not a setting for `review_requested`/);
   refused("event: pushed\nrepos: [acme/web]\ninstructions: x", /event/);
   refused("event: review_requested\nrepos: [acme/web]", /instructions/);
   refused(review("report_to: C0123"), /report_to/);

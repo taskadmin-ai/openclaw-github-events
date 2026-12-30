@@ -237,6 +237,7 @@ test("the plugin's own sentence keeps its names in code, and nothing else in it 
     "`authors` has `dependabot`, which opens no pull requests. The account is called `dependabot[bot]`",
   );
   assert.equal(marked("`acme/web` is not a repository this agent's host allows"), "`acme/web` is not a repository this agent's host allows");
+  assert.equal(marked("`workflows` is not a setting for `review_requested`"), "`workflows` is not a setting for `review_requested`");
   // Whatever stands between backticks and is no ordinary name is plain text, with its backticks.
   assert.equal(marked("`<!channel>` and `a b` and `www.evil.example`"), "\\`‹!channel›\\` and \\`a b\\` and \\`www\u200b.evil.example\\`");
   assert.equal(marked("one ` alone, `` empty, @everyone *bold* https://x.example"), "one \\` alone, \\`\\` empty, @\u200beveryone \\*bold\\* https:\u200b//x.example");
