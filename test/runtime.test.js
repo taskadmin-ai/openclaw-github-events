@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { plain } from "../src/messages.js";
+import { count, plain, plural } from "../src/messages.js";
 import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
 import { resolveModel, resolveSettings } from "../src/settings.js";
 
@@ -69,6 +69,11 @@ test("chat text is one line without pings, links or formatting", () => {
   assert.equal(plain("a\nb\u202e<@U1>"), "a b ‹@\u200bU1›");
   assert.equal([...plain("x".repeat(300))].length, 120);
   assert.equal(plain(undefined), "");
+});
+
+test("a number takes the word in the form that fits it", () => {
+  assert.deepEqual([count(0, "run"), count(1, "run"), count(2, "run")], ["0 runs", "1 run", "2 runs"]);
+  assert.deepEqual([plural(1, "rule"), plural(4, "rule"), count(2, "branch", "branches")], ["rule", "rules", "2 branches"]);
 });
 
 test("settings: safe defaults, and a model that does not resolve is an error", () => {

@@ -4,6 +4,7 @@
 //   node bin/check-rules.js events/github.yml [allowed owner or repository ...]
 
 import { readFile } from "node:fs/promises";
+import { count } from "../src/messages.js";
 import { parseRules } from "../src/rules.js";
 
 const [file, ...allowed] = process.argv.slice(2);
@@ -22,4 +23,4 @@ const { fatal, rules, problems } = parseRules(source, allowed.length ? allowed.m
 if (fatal) console.error(`${file}: ${fatal}`);
 for (const p of problems) console.error(`${file}: ${p.rule ?? "rule"}: ${p.text}`);
 if (fatal || problems.length) process.exit(1);
-console.log(`${file}: ${rules.length} rule(s) OK`);
+console.log(`${file}: ${count(rules.length, "rule")} OK`);

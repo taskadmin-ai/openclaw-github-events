@@ -1,6 +1,17 @@
 // Every text the plugin writes: channel messages, pull request comments, the handoff.
 
-import { PAUSE_ICON } from "./rules.js";
+/** Marks every limit and failure message, so a rule may not use it. */
+export const PAUSE_ICON = "⏸️";
+
+/**
+ * A word in the form that fits a number: `plural(1, "rule")` is "rule", `plural(2, "rule")`
+ * is "rules". Every text that carries a number goes through this or `count`.
+ * @param {number} n @param {string} word @param {string} [many]
+ */
+export const plural = (n, word, many = `${word}s`) => (n === 1 ? word : many);
+
+/** A number with its word: "1 attempt", "3 attempts". @param {number} n @param {string} word @param {string} [many] */
+export const count = (n, word, many) => `${n} ${plural(n, word, many)}`;
 
 /**
  * GitHub text made safe for a chat message: one line, no pings, no formatting, no links.

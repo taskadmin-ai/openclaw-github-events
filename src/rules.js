@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseDocument } from "yaml";
+import { PAUSE_ICON, count } from "./messages.js";
 
 export const DEFAULT_ICONS = {
   review_requested: "👀",
@@ -13,8 +14,6 @@ export const DEFAULT_ICONS = {
   pr_checks_failed: "🔧",
   branch_updated: "🔄",
 };
-/** Marks every limit and failure message, so a rule may not use it. */
-export const PAUSE_ICON = "⏸️";
 
 const MAX_RULES = 50;
 const MAX_WATCHES = 50;
@@ -245,7 +244,7 @@ export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted
       await mkdir(dirname(lastGoodFile), { recursive: true });
       await writeFile(`${lastGoodFile}.tmp`, source, { mode: 0o600 });
       await rename(`${lastGoodFile}.tmp`, lastGoodFile);
-      logger.info(`github-events: loaded ${parsed.rules.length} rule(s), refused ${parsed.problems.length}`);
+      logger.info(`github-events: loaded ${count(parsed.rules.length, "rule")}, refused ${parsed.problems.length}`);
       return { ...current, changed: true };
     },
   };

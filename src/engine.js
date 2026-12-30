@@ -1,7 +1,7 @@
 // The engine: decides what starts, when it counts as finished, and what is announced.
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
-import { followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain } from "./messages.js";
+import { count, followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
 import { ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
@@ -18,7 +18,6 @@ const HANDLED_KEPT = 200;
 const PRIORITY = { branch_updated: 0, review_requested: 1, workflow_failed: 2, pr_checks_failed: 3 };
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
-const times = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isCi = (event) => event === "workflow_failed" || event === "pr_checks_failed";
 
 /** @returns {any} */
@@ -169,7 +168,7 @@ export function createEngine(deps) {
       const what = g.reason === "rate limit"
         ? `GitHub's rate limit is used up. I'll continue after ${new Date(g.until).toISOString().slice(11, 16)} UTC.`
         : `I can't get what I need from GitHub (${g.reason}). I'll keep trying.`;
-      announce(id, { reportTo: g.rule.reportTo, text: pauseMessage({ title: "GitHub problem", reason: what, next: `Affected rules: ${[...g.names].sort().join(", ")}` }) });
+      announce(id, { reportTo: g.rule.reportTo, text: pauseMessage({ title: "GitHub problem", reason: what, next: `Affected ${plural(g.names.size, "rule")}: ${[...g.names].sort().join(", ")}` }) });
     }
     resolve("github:", new Set(groups.keys()));
   }
@@ -292,7 +291,7 @@ export function createEngine(deps) {
 
   function announceFixLimit(item, rule) {
     pauseItem(`fixes:${item.key}:${settings.maxFixAttempts}`, item, rule,
-      `I've had ${times(settings.maxFixAttempts, "attempt")} at this pull request and its checks still fail.`);
+      `I've had ${count(settings.maxFixAttempts, "attempt")} at this pull request and its checks still fail.`);
   }
 
   async function poll(rules) {
@@ -316,7 +315,7 @@ export function createEngine(deps) {
             reportTo: reviewRules[0].reportTo,
             text: pauseMessage({
               title: "Too many open review requests",
-              reason: `GitHub lists ${times(value.read + value.left, "open review request")} for my account. I look at the ${value.read} that have gone longest without an update.`,
+              reason: `GitHub lists ${count(value.read + value.left, "open review request")} for my account. I can look at ${value.read} at a time, starting with what has gone longest without an update.`,
               next: "The others wait until some of these are reviewed or withdrawn.",
             }),
           });
@@ -463,8 +462,8 @@ export function createEngine(deps) {
       if (item.attempt >= settings.maxAttempts) {
         const id = `failed:${item.key}:${item.event === "review_requested" ? `round-${item.round}` : item.revision}`;
         pauseItem(id, item, rule, item.event === "review_requested"
-          ? `My review did not get done in ${times(item.attempt, "attempt")}.`
-          : `My run failed ${times(item.attempt, "time")}.`, "Failed");
+          ? `My review did not get done in ${count(item.attempt, "attempt")}.`
+          : `My run failed ${count(item.attempt, "time")}.`, "Failed");
         if (item.event === "review_requested") item.status = "stuck";
         else await finish(item, { gaveUp: true });
         await clearMarker(item);
@@ -492,7 +491,7 @@ export function createEngine(deps) {
 
   function announceReviewLimit(item, rule) {
     pauseItem(`rounds:${item.key}:${settings.maxReviewRounds}`, item, rule,
-      `I've reached the limit of ${times(settings.maxReviewRounds, "review round")}, so new commits and review requests won't be reviewed.`);
+      `I've reached the limit of ${count(settings.maxReviewRounds, "review round")}, so new commits and review requests won't be reviewed.`);
   }
 
   // ---- starting ----
@@ -548,7 +547,7 @@ export function createEngine(deps) {
       announce(`daily:${rule.name}`, {
         reportTo: rule.reportTo,
         text: pauseMessage({
-          rule: rule.name, reason: `This rule has started ${times(cap, "run")} today, which is its daily limit.`,
+          rule: rule.name, reason: `This rule has started ${count(cap, "run")} today, which is its daily limit.`,
           next: "It continues after 00:00 UTC. Work that is waiting stays in line.",
         }),
       });

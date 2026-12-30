@@ -151,7 +151,7 @@ plugins: {
 }
 ```
 
-The Gateway log shows `github-events: loaded 4 rule(s), refused 0`.
+The Gateway log shows `github-events: loaded 4 rules, refused 0`.
 
 ### Upgrading
 
