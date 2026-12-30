@@ -220,6 +220,8 @@ The limits in the table above are host settings too.
 
 ## Development
 
+Use the Node version in `.nvmrc`, for example with `nvm use`. CI and releases read the same file.
+
     npm ci
     npm test
 
