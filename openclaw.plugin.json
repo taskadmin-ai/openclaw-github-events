@@ -24,13 +24,11 @@
       "maxInFlight": { "type": "integer", "minimum": 1, "default": 1, "description": "Runs at once, over all rules. Workflow and pull request failures never use more than one." },
       "maxRunsPerRulePerDay": { "type": "integer", "minimum": 1, "description": "Backstop per rule and UTC day. Default: 100 for review_requested, 25 for every other event." },
       "maxReviewRounds": { "type": "integer", "minimum": 1, "default": 12, "description": "Review rounds per pull request before a person has to take over." },
-      "stalledReviewRound": { "type": "integer", "minimum": 0, "default": 4, "description": "From this round on, the agent is told to hand over a pull request whose blocking findings have not moved. 0 turns it off." },
       "maxFixAttempts": { "type": "integer", "minimum": 1, "default": 3, "description": "Runs per pull request for pr_checks_failed." },
       "maxAttempts": { "type": "integer", "minimum": 1, "default": 3, "description": "Tries for one piece of work when a run crashes or ends without a result." },
       "reviewPollSeconds": { "type": "integer", "minimum": 5, "default": 30 },
       "pollSeconds": { "type": "integer", "minimum": 15, "default": 60, "description": "Polling interval for every event except review_requested." },
       "jobTimeoutSeconds": { "type": "integer", "minimum": 60, "default": 3600 },
-      "settleSeconds": { "type": "integer", "minimum": 0, "default": 120, "description": "How long a reviewed pull request may stay on GitHub's list before the run counts as ended without a review." },
       "reactOnPickup": { "type": "boolean", "default": true, "description": "Keep an eyes reaction on the pull request while the agent works on it." },
       "includeTeamRequests": { "type": "boolean", "default": false, "description": "Also pick up review requests made to a team the account belongs to." }
     }

@@ -50,6 +50,26 @@ test("a run that ends without a review is retried, then announced once in both p
   assert.equal(h.started.length, 4, "a new request starts again");
 });
 
+test("a finished run gets two minutes for GitHub's list to catch up before it counts as failed", async () => {
+  const h = harness(file(REVIEWS), {}, { settleMs: undefined }); // the engine's own value, not the test's
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.end(); await h.tick(1000); await h.tick(118_000);
+  assert.equal(h.started.length, 1, "still listed, but within the two minutes");
+  await h.tick(31_000); // the list is read again every 30 seconds
+  assert.equal(h.started.length, 2, "still listed after them: the review did not go through");
+});
+
+test("the task says which round it is and leaves the rest to the rule", async () => {
+  const h = harness(file(REVIEWS));
+  for (let round = 1; round <= 5; round += 1) {
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reviews = []; await h.tick();
+  }
+  assert.match(h.started[4].message, /\(round 5, attempt 1\)/);
+  assert.match(h.started[4].message, /Instructions for this rule:\nReview it\.\n/);
+  assert.doesNotMatch(h.started[4].message, /do not request the same changes again/, "no advice of the plugin's own");
+});
+
 test("the round limit is announced as soon as the last round ends, once, also across a restart", async () => {
   const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
   for (let i = 0; i < 2; i += 1) {
