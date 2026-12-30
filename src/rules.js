@@ -156,6 +156,17 @@ function parseRule(raw, fallback, allowedRepos) {
 }
 
 /**
+ * The name of an earlier review rule that leaves this one nothing to take, or undefined.
+ * @param {Rule} rule @param {Rule[]} earlier
+ */
+function shadowedBy(rule, earlier) {
+  const reviews = earlier.filter((other) => other.event === "review_requested");
+  /** @param {string} repo */
+  const takenBy = (repo) => reviews.find((other) => other.repos.includes(repo) || (!repo.endsWith("/*") && ruleCoversRepo(other, repo)));
+  return rule.repos.every((repo) => takenBy(repo)) ? takenBy(rule.repos[0] ?? "")?.name : undefined;
+}
+
+/**
  * Whether two `pr_checks_failed` rules could both take the same pull request. Fix attempts
  * are counted per rule, so two such rules would give one pull request twice the host's limit.
  * @param {Rule} a @param {Rule} b
@@ -250,6 +261,10 @@ export function parseRules(source, allowedRepos) {
       error = "it has a value of a kind that no setting takes"; // nothing in a file may stop the others
     }
     if (!rule) return refuse(error ?? "it is not valid");
+    // The first review rule that covers a repository takes its requests. A later one that
+    // has nothing left to take would load and never be used.
+    const shadow = rule.event === "review_requested" ? shadowedBy(rule, rules) : undefined;
+    if (shadow) return refuse(`it is never used: the rule \`${shadow}\` comes first and already takes every repository it names. Put the more specific rule first`);
     if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
     const taken = rule.event === "pr_checks_failed" && rules.find((other) => other.event === "pr_checks_failed" && sharePullRequests(other, rule));
     if (taken) return refuse(`the rule \`${taken.name}\` already covers some of these pull requests. Give each rule its own repositories or authors`);

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createRulesStore, parseRules } from "../src/rules.js";
+import { reviewScopes } from "../src/sources.js";
 import { DEPS, DOCS, NIGHTLY, REVIEWS, file } from "./helpers.js";
 
 const one = (body, allowed = ["acme"]) => parseRules(file(`\n  - name: r\n${body.trim().split("\n").map((l) => `    ${l.trim()}`).join("\n")}`), allowed);
@@ -47,6 +48,31 @@ test("pull request rules need authors, and everyone has to be written out", () =
   refused("event: pr_checks_failed\nrepos: [acme/web]\ninstructions: x", /authors/);
   assert.deepEqual(one("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['*']\ninstructions: x").rules[0].authors, ["*"]);
   refused("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['a b is:open']\ninstructions: x", /authors/);
+});
+
+test("a review rule that an earlier one leaves nothing for is refused, not loaded unused", () => {
+  const rule = (name, repos) => `\n  - name: ${name}\n    event: review_requested\n    repos: ${repos}\n    instructions: x`;
+  const load = (...rules) => {
+    const got = parseRules(file(...rules), ["acme"]);
+    return [got.rules.map((r) => r.name), got.problems.map((p) => p.text)];
+  };
+  for (const [first, second] of [["[acme/*]", "[acme/web]"], ["[acme/*]", "[acme/*]"], ["[acme/web, acme/api]", "[acme/api]"], ["[acme/*]", "[acme/web, acme/api]"]]) {
+    const [kept, problems] = load(rule("a", first), rule("b", second));
+    assert.deepEqual(kept, ["a"], `${first} then ${second}`);
+    assert.match(problems[0], /it is never used: the rule `a` comes first/);
+  }
+  assert.deepEqual(load(rule("a", "[acme/web]"), rule("b", "[acme/*]"))[0], ["a", "b"], "the specific rule first, then the rest");
+  assert.deepEqual(load(rule("a", "[acme/web]"), rule("b", "[acme/web, acme/api]"))[0], ["a", "b"], "something is left for the second");
+});
+
+test("the review search names the owners and repositories of the rules, in groups that fit", () => {
+  const rules = (...repos) => repos.map((r) => ({ repos: r }));
+  assert.deepEqual(reviewScopes(rules(["acme/*"], ["acme/web", "other/api"], ["other/api"])), ["user:acme repo:other/api"], "a repository under a searched owner needs no entry, and none is named twice");
+  assert.deepEqual(reviewScopes(rules(["acme/web", "acme/gone"]), new Set(["acme/gone"])), ["repo:acme/web"]);
+  assert.deepEqual(reviewScopes(rules(["acme/gone"]), new Set(["acme/gone"])), []);
+  const many = reviewScopes(rules(Array.from({ length: 200 }, (_, i) => `acme/${"r".repeat(40)}${i}`)));
+  assert.ok(many.length > 1 && many.every((group) => group.length <= 1500), `${many.length} groups`);
+  assert.equal(many.join(" ").split(" ").length, 200, "every repository is in one of them");
 });
 
 test("two pull request rules cannot share a pull request, or its fix attempts would double", () => {

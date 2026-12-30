@@ -90,7 +90,7 @@ That check catches a half-finished edit. It does not prove that a change was rev
 
 ### What each event does exactly
 
-**`review_requested`** The agent submits a formal review. A new request on the same pull request is the next round, in the same thread. The first rule that covers the repository takes the request. Requests to a team are ignored unless the host allows them.
+**`review_requested`** The agent submits a formal review. A new request on the same pull request is the next round, in the same thread. The first rule that covers the repository takes the request, so put a rule for one repository before a rule for its whole owner. A rule that an earlier one leaves nothing for is refused. A repository that a rule names exactly is checked: when it does not exist or is not private, the channel is told. Requests to a team are ignored unless the host allows them.
 
 The agent is told which round it is, so the instructions can use that. The example file tells it to hand over from round 4 on when its findings do not move, instead of asking for the same changes again.
 
@@ -216,7 +216,8 @@ The limits in the table above are host settings too.
 - A review requested again within one poll of the last review counts as the same round.
 - A run that fails and is rerun successfully before the next poll is not seen.
 - A workflow stopped by its time limit counts as cancelled, not failed.
-- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by pull request and is not taken as done. If GitHub gives no answer for an hour after the run has ended, the channel is told and the next request gets its turn.
+- A wrong owner in a rule for a whole owner, such as `acmee/*`, stays quiet when another review rule is fine: the search leaves out what it cannot find. The host's `allowedRepos` would need the same typo.
+- Review requests are only searched in the owners and repositories that review rules name. Of those, at most 100 open ones are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by pull request and is not taken as done. If GitHub gives no answer for an hour after the run has ended, the channel is told and the next request gets its turn.
 - At most 500 check runs per commit are read.
 - For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.
 - A repository that was renamed or moved is not followed to its new name. The channel is told, and the rule needs the new name.
