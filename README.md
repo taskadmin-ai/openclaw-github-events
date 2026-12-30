@@ -13,15 +13,15 @@ You write short rules in a YAML file: which event, which repositories, and what 
 
 For every piece of work the plugin posts a tagged message in your channel, then the agent does its reporting in that message's thread:
 
-> 👀 **[code-reviews]** acme/web#288: Add planning option, by octocat
+> 👀 **[code-review]** acme/web#288: Add planning option, by octocat
 >
 > 🔴 **[nightly-e2e]** nightly.yml failed on `main` in acme/web
 >
-> 📦 **[dependency-fixes]** acme/web#334: Bump the weekly group with 3 updates
+> 📦 **[dependency-fix]** acme/web#334: Bump the weekly group with 3 updates
 >
 > 🔄 **[docs-refresh]** `main` updated in acme/api
 >
-> ⏸️ **[code-reviews]** Paused on acme/api#42
+> ⏸️ **[code-review]** Paused on acme/api#42
 
 Slack and Discord are supported.
 
@@ -52,7 +52,7 @@ rules:
 
 | Setting | Needed for | Meaning |
 |---|---|---|
-| `name` | every rule | Lower case letters, digits and hyphens. Shown in every message, so people can search for it. |
+| `name` | every rule | Lower case letters, digits and hyphens. Shown in brackets in every message, so people can search for it. Each message is about one thing, so the singular reads best: `code-review`. |
 | `event` | every rule | One of the four events above. |
 | `repos` | every rule | `acme/web`. For `review_requested` also `acme/*`. |
 | `instructions` | every rule | What the agent should do, in plain language. Name a skill if you have one. |
@@ -70,13 +70,13 @@ Check a file before merging it. The names after the file are the owners or repos
 
 Without a clone of this repository, for example in the CI of the repository that holds the rules, run the checker from a version tag:
 
-    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.3 path/to/github.yml acme
+    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.4 path/to/github.yml acme
 
 The checker needs Node 24.16 or later, like the plugin.
 
 There is also a [JSON schema](schema/github-events.schema.json). Editors that use the YAML language server load it from a first line like this:
 
-    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.3/schema/github-events.schema.json
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.4/schema/github-events.schema.json
 
 The schema catches most mistakes while you type. The checker is the same code the plugin runs, so it has the last word.
 
@@ -135,13 +135,13 @@ More in [SECURITY.md](SECURITY.md).
 
 Needs OpenClaw 2026.12.18 or later, a GitHub token for the agent's own account in the Gateway environment as `GH_TOKEN`, and a Slack or Discord channel the agent can post in.
 
-    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.1.3 --no-enable --accept-capabilities
+    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.1.4 --no-enable --accept-capabilities
 
 Always name a version. The plugin runs next to your agent's credentials, so an update should be a decision and not a surprise. All versions are on the [releases page](https://github.com/taskadmin-ai/openclaw-github-events/releases), with what changed in [`CHANGELOG.md`](CHANGELOG.md).
 
 A host that cannot reach GitHub can use the package attached to a release:
 
-    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.1.3.tgz --no-enable --accept-capabilities
+    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.1.4.tgz --no-enable --accept-capabilities
 
 Then add the host config. If you use `plugins.allow`, add `github-events` to it. The change makes the Gateway reconnect its chat channels, so pick a quiet moment.
 

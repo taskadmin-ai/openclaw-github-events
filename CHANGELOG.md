@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.1.4
+
+- A name in a pull request title that looks like a domain, such as a Go module, is no longer a link on Slack. Slack makes those links itself, without `https://` in front.
+- The examples name their rules in the singular. The name stands in brackets in front of every message, and each message is about one thing. Rules you already have keep working under any name.
+
 ## 0.1.3
 
 - On Discord, the agent is told that a new opening message has no thread yet and that it has to create it before anything else. It used to be told to create one "if it has no thread yet", and sometimes posted first. Discord refused that message, and the agent then created the thread and posted again.

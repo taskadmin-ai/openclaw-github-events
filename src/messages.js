@@ -37,10 +37,25 @@ function defuse(text) {
 }
 
 /**
+ * Slack makes a link of anything that looks like a domain, also without `https://`: a Go module
+ * such as go.example.org/x, or README.md, because .md is a country. The dot before a possible
+ * top-level domain gets an invisible space in front of it. A version such as 3.1.9 is left alone.
+ * @param {string} text
+ */
+const breakDomains = (text) => text.replace(/(?<=[\p{L}\p{N}])\.(?=\p{L}{2})/gu, "\u200b.");
+
+/**
  * GitHub text made safe for a chat message: one line, no pings, no formatting, no links.
  * @param {unknown} value @param {number} [max]
  */
-export const plain = (value, max = 120) => defuse(tidy(value, max));
+export const plain = (value, max = 120) => breakDomains(defuse(tidy(value, max)));
+
+/**
+ * The same for the label of a link the plugin makes. It is a link already, so a dot in it does
+ * no harm, and a file name such as nightly.yml can be copied without an invisible character.
+ * @param {unknown} value
+ */
+export const label = (value) => defuse(tidy(value, 120));
 
 /**
  * What may stand in inline code: the characters of an ordinary branch, repository, file,
@@ -70,7 +85,7 @@ export function code(value, max = 120) {
 export function marked(value, max = 300) {
   return tidy(value, max)
     .split(/(`[^`]+`)/)
-    .map((part) => (part.length > 2 && part.startsWith("`") && part.endsWith("`") && isName(part.slice(1, -1)) ? part : defuse(part)))
+    .map((part) => (part.length > 2 && part.startsWith("`") && part.endsWith("`") && isName(part.slice(1, -1)) ? part : breakDomains(defuse(part))))
     .join("");
 }
 
@@ -90,13 +105,13 @@ export const errorText = (err) => {
  * @typedef {import("./rules.js").Rule["event"]} EventName
  */
 
-/** @param {string} label @param {string} url */
-const link = (label, url) => `[${label}](<${url}>)`;
+/** @param {string} text @param {string} url */
+const link = (text, url) => `[${text}](<${url}>)`;
 /** @param {string} icon @param {string} name */
 const tag = (icon, name) => `${icon} **[${name}]**`;
 
 /** @param {Candidate} c */
-const workflowLine = (c) => `${link(plain(c.workflow), c.url)} failed on ${code(c.branch)} in ${plain(c.repo)}`;
+const workflowLine = (c) => `${link(label(c.workflow), c.url)} failed on ${code(c.branch)} in ${plain(c.repo)}`;
 
 /** The first message for a piece of work. @param {Candidate} c */
 export function openingMessage(c) {
@@ -104,7 +119,7 @@ export function openingMessage(c) {
   if (c.event === "workflow_failed") return `${head} ${workflowLine(c)}`;
   if (c.event === "branch_updated") return `${head} ${code(c.branch)} ${link("updated", c.url)} in ${plain(c.repo)}`;
   const by = c.author ? `, by ${plain(c.author, 40)}` : "";
-  return `${head} ${link(plain(c.label), c.url)}: ${plain(c.title)}${by}`;
+  return `${head} ${link(label(c.label), c.url)}: ${plain(c.title)}${by}`;
 }
 
 /** Posted in the thread when more work arrives for the same item. @param {Candidate} c @param {number} round */

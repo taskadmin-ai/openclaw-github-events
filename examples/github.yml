@@ -3,7 +3,7 @@ version: 1
 report_to: slack:channel:C0123456789 # #agent-events
 
 rules:
-  - name: code-reviews
+  - name: code-review
     event: review_requested
     repos: [acme/*]
     instructions: |
@@ -23,7 +23,7 @@ rules:
       Flaky test: open a pull request that fixes the test. Anything else: report it and stop.
       Never rerun on main. Never skip or weaken a test to get a pass.
 
-  - name: dependency-fixes
+  - name: dependency-fix
     icon: "📦" # optional, each event has a default
     event: pr_checks_failed
     repos: [acme/web, acme/api]

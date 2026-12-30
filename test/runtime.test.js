@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, symlink, unlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { code, count, errorText, marked, openingMessage, plain, plural } from "../src/messages.js";
+import { code, count, errorText, followUpMessage, label, marked, openingMessage, plain, plural } from "../src/messages.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createGitHub } from "../src/github.js";
 import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
@@ -207,6 +207,30 @@ test("the text of an error is its message, whatever was thrown", () => {
   assert.equal(errorText({ message: undefined, toString: () => "odd" }), "odd", "an empty message falls back to the value");
 });
 
+test("a name that looks like a domain is no link on Slack, and a version stays as it is", () => {
+  // Slack links these by itself, without a scheme: letters or digits, a dot, and a possible top-level domain.
+  const linked = /[\p{L}\p{N}]\.\p{L}{2}/u;
+  for (const title of [
+    "Bump go.example.org/otel/exporters from 0.21.0 to 0.24.0", "evil.example", "see README.md and run.sh", "WWW.Evil.Example/x",
+    "a.b.c.example", "mail me@evil.example", "пример.рф", "xn--e1afmkfd.xn--p1ai", "1.example", "(evil.example)",
+  ]) {
+    assert.ok(linked.test(title), title);
+    assert.ok(!linked.test(plain(title)), plain(title));
+    assert.ok(!linked.test(marked(title)), marked(title));
+    assert.equal(plain(title).replaceAll("\u200b", ""), title, "it still reads the same");
+  }
+  for (const text of ["from 3.1.0 to 3.1.9", "v1.2.x", "e.g. this", "Done. Next one", "wait..."]) assert.equal(plain(text), text);
+  // In code it is no link, and the label of a link is one already. Both can be copied as they are.
+  assert.equal(code("evil.example"), "`evil.example`");
+  assert.equal(label("nightly.yml"), "nightly.yml");
+  assert.equal(label("<!channel> @here"), plain("<!channel> @here"), "a label is as safe as the rest");
+  const c = /** @type {any} */ ({ event: "workflow_failed", workflow: "nightly.yml", branch: "main", repo: "acme/site.example", url: "https://github.com/acme/site.example/actions/runs/1", rule: { icon: "🔴", name: "nightly" } });
+  assert.equal(openingMessage(c), "🔴 **[nightly]** [nightly.yml](<https://github.com/acme/site.example/actions/runs/1>) failed on `main` in acme/site\u200b.example");
+  assert.match(followUpMessage(c, 2), /\[nightly\.yml\]\(</);
+  const pr = /** @type {any} */ ({ ...c, event: "review_requested", label: "acme/site.example#1", title: "Bump go.example.org/x", author: "octocat" });
+  assert.equal(openingMessage(pr), "🔴 **[nightly]** [acme/site.example#1](<https://github.com/acme/site.example/actions/runs/1>): Bump go\u200b.example\u200b.org/x, by octocat");
+});
+
 test("an ordinary name is inline code, and any other name stays plain text", () => {
   for (const name of ["main", "release/2.x", "dependabot/npm_and_yarn/yaml-2.9.1", "nightly.yml", "acme/web", "acme/*", "dependabot[bot]", "maxInFlight"]) {
     assert.equal(code(name), `\`${name}\``);
@@ -239,8 +263,8 @@ test("the plugin's own sentence keeps its names in code, and nothing else in it 
   assert.equal(marked("`acme/web` is not a repository this agent's host allows"), "`acme/web` is not a repository this agent's host allows");
   assert.equal(marked("`workflows` is not a setting for `review_requested`"), "`workflows` is not a setting for `review_requested`");
   // Whatever stands between backticks and is no ordinary name is plain text, with its backticks.
-  assert.equal(marked("`<!channel>` and `a b` and `www.evil.example`"), "\\`‹!channel›\\` and \\`a b\\` and \\`www\u200b.evil.example\\`");
-  assert.equal(marked("one ` alone, `` empty, @everyone *bold* https://x.example"), "one \\` alone, \\`\\` empty, @\u200beveryone \\*bold\\* https:\u200b//x.example");
+  assert.equal(marked("`<!channel>` and `a b` and `www.evil.example`"), "\\`‹!channel›\\` and \\`a b\\` and \\`www\u200b.evil\u200b.example\\`");
+  assert.equal(marked("one ` alone, `` empty, @everyone *bold* https://x.example"), "one \\` alone, \\`\\` empty, @\u200beveryone \\*bold\\* https:\u200b//x\u200b.example");
   assert.equal(marked("a\nb  c"), "a b c", "one line");
   assert.equal([...marked("x".repeat(400))].length, 300);
   // Cut off in the middle of a name: the open backtick is plain text.
