@@ -13,17 +13,18 @@ export const plural = (n, word, many = `${word}s`) => (n === 1 ? word : many);
 /** A number with its word: "1 attempt", "3 attempts". @param {number} n @param {string} word @param {string} [many] */
 export const count = (n, word, many) => `${n} ${plural(n, word, many)}`;
 
-/**
- * GitHub text made safe for a chat message: one line, no pings, no formatting, no links.
- * @param {unknown} value @param {number} [max]
- */
-export function plain(value, max = 120) {
-  let text = String(value ?? "")
+/** One line, no invisible characters, and no longer than `max`. @param {unknown} value @param {number} max */
+function tidy(value, max) {
+  const text = String(value ?? "")
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   const chars = [...text];
-  if (chars.length > max) text = `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : text;
+}
+
+/** Takes the pings, the formatting and the links out of a piece of text. @param {string} text */
+function defuse(text) {
   return text
     .replace(/</g, "‹").replace(/>/g, "›")
     // Slack's formatter turns `&lt;!channel&gt;` and `&#60;` back into live syntax, so an
@@ -33,6 +34,44 @@ export function plain(value, max = 120) {
     .replace(/@/g, "@\u200b")
     .replace(/:\/\//g, ":\u200b//")
     .replace(/\b(www)\./gi, "$1\u200b.");
+}
+
+/**
+ * GitHub text made safe for a chat message: one line, no pings, no formatting, no links.
+ * @param {unknown} value @param {number} [max]
+ */
+export const plain = (value, max = 120) => defuse(tidy(value, max));
+
+/**
+ * What may stand in inline code: the characters of an ordinary branch, repository, file,
+ * setting or account name, and nothing a chat app could read as a ping, a link or more
+ * formatting. Slack reads `<...>` and `&...;` inside code as well, so the list is short.
+ */
+const NAME = /^[\w.\/-]{1,100}\*?(?:\[bot\])?$/;
+/** @param {string} text */
+const isName = (text) => NAME.test(text) && !/www\./i.test(text);
+
+/**
+ * A name as inline code, which is how a reader finds it in a line. A name with any other
+ * character in it stays plain text, as before.
+ * @param {unknown} value @param {number} [max]
+ */
+export function code(value, max = 120) {
+  const text = String(value ?? "");
+  return isName(text) ? `\`${text}\`` : plain(text, max);
+}
+
+/**
+ * The plugin's own sentence with names in backticks, such as the reason a rule is refused.
+ * A name that passes stays inline code. Everything else, also inside backticks, is made
+ * plain. So the safety of the result does not depend on what the sentence holds.
+ * @param {unknown} value @param {number} [max]
+ */
+export function marked(value, max = 300) {
+  return tidy(value, max)
+    .split(/(`[^`]+`)/)
+    .map((part) => (part.length > 2 && part.startsWith("`") && part.endsWith("`") && isName(part.slice(1, -1)) ? part : defuse(part)))
+    .join("");
 }
 
 /**
@@ -57,13 +96,13 @@ const link = (label, url) => `[${label}](<${url}>)`;
 const tag = (icon, name) => `${icon} **[${name}]**`;
 
 /** @param {Candidate} c */
-const workflowLine = (c) => `${link(plain(c.workflow), c.url)} failed on ${plain(c.branch)} in ${plain(c.repo)}`;
+const workflowLine = (c) => `${link(plain(c.workflow), c.url)} failed on ${code(c.branch)} in ${plain(c.repo)}`;
 
 /** The first message for a piece of work. @param {Candidate} c */
 export function openingMessage(c) {
   const head = tag(c.rule.icon, c.rule.name);
   if (c.event === "workflow_failed") return `${head} ${workflowLine(c)}`;
-  if (c.event === "branch_updated") return `${head} ${plain(c.branch)} ${link("updated", c.url)} in ${plain(c.repo)}`;
+  if (c.event === "branch_updated") return `${head} ${code(c.branch)} ${link("updated", c.url)} in ${plain(c.repo)}`;
   const by = c.author ? `, by ${plain(c.author, 40)}` : "";
   return `${head} ${link(plain(c.label), c.url)}: ${plain(c.title)}${by}`;
 }

@@ -46,7 +46,7 @@ test("workflow and branch rules take exact names only", () => {
 
 test("an app's name without [bot] is refused, because it would never match", () => {
   for (const name of ["dependabot", "Renovate", "github-actions"]) {
-    refused(`event: pr_checks_failed\nrepos: [acme/web]\nauthors: [${name}]\ninstructions: x`, new RegExp(`The account is called ${name.toLowerCase()}\\[bot\\]`));
+    refused(`event: pr_checks_failed\nrepos: [acme/web]\nauthors: [${name}]\ninstructions: x`, new RegExp(`The account is called \`${name.toLowerCase()}\\[bot\\]\``));
   }
   assert.equal(one("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['dependabot[bot]', octocat]\ninstructions: x").rules.length, 1);
 });

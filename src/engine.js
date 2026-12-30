@@ -1,7 +1,7 @@
 // The engine: decides what starts, when it counts as finished, and what is announced.
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
-import { count, errorText, followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
+import { code, count, errorText, followUpMessage, handoff, marked, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
 import { isRepoAllowed, ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
@@ -386,7 +386,7 @@ export function createEngine(deps) {
         unseen.add(repo);
         announce(id, { reportTo: rule.reportTo, text: pauseMessage({
           rule: rule.name, title: "Nothing to watch",
-          reason: `${plain(repo)} does not exist, is not private, or I can't see it, so no review request from it will reach me. Check the rule.`,
+          reason: `${code(repo)} does not exist, is not private, or I can't see it, so no review request from it will reach me. Check the rule.`,
         }) });
       }
     }
@@ -409,7 +409,7 @@ export function createEngine(deps) {
       const runs = polled.value;
       const missing = `missing:${id}`;
       if (runs === null) {
-        announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `${plain(workflow)} does not exist in ${plain(repo)}, or I can't see that repository. Check the rule.` }) });
+        announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `${code(workflow)} does not exist in ${code(repo)}, or I can't see that repository. Check the rule.` }) });
         continue;
       }
       delete state.notices[missing];
@@ -446,7 +446,7 @@ export function createEngine(deps) {
       const sha = polled.value;
       const missing = `missing:${id}`;
       if (sha === null) {
-        announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `The branch ${plain(branch)} does not exist in ${plain(repo)}, or I can't see that repository. Check the rule.` }) });
+        announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `The branch ${code(branch)} does not exist in ${code(repo)}, or I can't see that repository. Check the rule.` }) });
         continue;
       }
       delete state.notices[missing];
@@ -849,7 +849,7 @@ export function createEngine(deps) {
     if (!(await deps.isPrivate(candidate.repo))) {
       announce(`public:${rule.name}:${candidate.repo}`, {
         reportTo: rule.reportTo,
-        text: pauseMessage({ rule: rule.name, reason: `${plain(candidate.repo)} is not a private repository that I'm allowed to use, so I skip its events.` }),
+        text: pauseMessage({ rule: rule.name, reason: `${code(candidate.repo)} is not a private repository that I'm allowed to use, so I skip its events.` }),
       });
       queue.delete(candidate.key);
       return false;
@@ -1026,7 +1026,7 @@ export function createEngine(deps) {
     for (const p of loaded.problems) {
       const id = `${p.id}:${p.text}`;
       current.add(id);
-      announce(id, { reportTo: p.reportTo, text: pauseMessage({ rule: p.rule, title: "Rule refused", reason: `${plain(p.text, 300)}.`, next: "The other rules keep running." }) });
+      announce(id, { reportTo: p.reportTo, text: pauseMessage({ rule: p.rule, title: "Rule refused", reason: `${marked(p.text)}.`, next: "The other rules keep running." }) });
     }
     resolve("rule:", current);
   }
