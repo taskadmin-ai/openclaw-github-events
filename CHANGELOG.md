@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.1.1
+
+- Stopping the plugin no longer takes over five seconds when a pass is running. Installing a new version, reloading the plugin or changing its config could fail with "plugin service stop timed out", and the Gateway then stayed on the old version. A pass that is asked to stop now ends within a moment: it reads nothing more from GitHub, starts nothing, saves and returns.
+
 ## 0.1.0
 
 First version.

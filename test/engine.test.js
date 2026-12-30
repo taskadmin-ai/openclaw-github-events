@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createPoller } from "../src/runtime.js";
 import { DEPS, DOCS, NIGHTLY, REVIEWS, SHA, T0, file, harness } from "./helpers.js";
 
 const failingPr = (n, sha, more = {}) => ({ n, sha, author: "dependabot[bot]", ...more });
@@ -960,6 +961,60 @@ test("the two settings that had no test: how often reviews are looked for, and t
     h.gh.reviews = [{ n: 1 }]; await h.tick();
     assert.equal(h.gh.calls.filter((c) => c.startsWith("POST") && c.endsWith("/reactions")).length, reactions, `reactOnPickup: ${reactOnPickup}`);
   }
+});
+
+test("a pass that is asked to stop asks nothing more, starts nothing, and loses nothing", async () => {
+  const h = harness(file(NIGHTLY, DEPS, DOCS, REVIEWS), { maxInFlight: 4 }, { stopping: () => h.stop });
+  await h.tick(); // every rule has seen its repository once
+  h.gh.heads.main = SHA("b");
+  h.gh.runs = [{ id: 7, at: h.clock + 1000 }];
+  h.gh.failing = [failingPr(1, SHA("2"))];
+  h.gh.reviews = [{ n: 5 }];
+  // The stop arrives while the first answer of the pass is on its way.
+  const real = h.gh.fetch;
+  h.gh.fetch = async (url, init) => { const answer = await real(url, init); h.stop = true; return answer; };
+  h.boot();
+  const before = h.gh.calls.length;
+  await h.tick();
+  assert.equal(h.gh.calls.length - before, 1, "no rule after the one that was being read");
+  assert.deepEqual([h.started.length, h.sent.length], [0, 0], "nothing starts and nothing is posted");
+  assert.ok(!h.logs.some((l) => l.includes("poll failed")), "and it is not taken for trouble with GitHub");
+  assert.ok(h.saved, "what it had learned is saved");
+
+  // After the restart everything that was waiting gets its turn.
+  h.stop = false; h.gh.fetch = real; h.boot();
+  await h.tick();
+  const kinds = () => h.started.map((r) => /event (\w+)/.exec(r.message)[1]).sort();
+  assert.deepEqual(kinds(), ["branch_updated", "review_requested", "workflow_failed"], "one of the two failure runs at a time");
+  for (const run of Object.keys(h.runs)) h.runs[run] = "ok";
+  h.gh.reviews = []; await h.tick();
+  assert.deepEqual(kinds(), ["branch_updated", "pr_checks_failed", "review_requested", "workflow_failed"]);
+  assert.equal(h.paused().length, 0);
+});
+
+test("a pass with slow answers from GitHub is left within a moment when the plugin stops", async () => {
+  // Wired as in the plugin: the loop's signal ends the client's reads and tells the engine to stop.
+  const poller = createPoller({ everyMs: 5000, onError: (err) => { throw err; }, pass: () => h.engine.tick() });
+  const h = harness(file(NIGHTLY, DEPS, DOCS, REVIEWS), {}, { stopping: () => poller.signal.aborted, signal: poller.signal });
+  h.gh.failing = Array.from({ length: 30 }, (_, i) => failingPr(i + 1, SHA(String(i % 10))));
+  const real = h.gh.fetch;
+  // Every answer takes 40 ms, so a pass over 30 pull requests takes more than two seconds.
+  h.gh.fetch = (url, init) => new Promise((resolve, reject) => {
+    const cancel = () => reject(new DOMException("cancelled", "AbortError"));
+    if (init.signal.aborted) return cancel();
+    const timer = setTimeout(() => resolve(real(url, init)), 40);
+    init.signal.addEventListener("abort", () => { clearTimeout(timer); cancel(); });
+  });
+  h.boot();
+  poller.start();
+  await new Promise((done) => { setTimeout(done, 250); });
+  const started = performance.now();
+  await poller.stop();
+  const took = performance.now() - started;
+  assert.ok(took < 300, `stopping took ${Math.round(took)} ms`);
+  assert.ok(h.gh.calls.length < 20, `${h.gh.calls.length} calls: the pass did not run to its end`);
+  assert.ok(!h.logs.some((l) => l.includes("poll failed")), "a read that was cut off is not reported as trouble");
+  assert.ok(h.saved, "and the state is saved");
 });
 
 test("a restart in the middle of a run does not start it again", async () => {
