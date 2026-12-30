@@ -156,8 +156,11 @@ export function createEngine(deps) {
   /**
    * True once the plugin is asked to stop. The Gateway allows a few seconds for that, and a
    * pass can take longer. From then on a pass asks GitHub nothing more, decides nothing on
-   * what it has, starts nothing and sends nothing. It saves and returns. Whatever it left
-   * undone is still there on the first pass after the restart.
+   * what it has, and begins no new work and no new notice. It saves and returns. Whatever
+   * it left undone is still there on the first pass after the restart.
+   *
+   * Work that has already begun is finished: its opening message is posted and its run is
+   * started, with the state saved in between, so that nothing is repeated after the restart.
    */
   const stopping = deps.stopping ?? (() => false);
   const readChecks = createCheckReader(github, now);
@@ -238,12 +241,23 @@ export function createEngine(deps) {
           ["sent", async () => reportTo && deps.send({ channel: reportTo.channel, target: `channel:${reportTo.id}`, text: notice.text })],
           ["commented", () => commentOnce(notice)],
         ];
+        let cutShort = false;
         for (const [flag, act] of places) {
           if (notice[flag]) continue;
+          // A stop before or during one place is no failed try: nothing is logged, and the
+          // notice is not made to wait. It is delivered on the first pass after the restart.
+          if (stopping()) {
+            cutShort = true;
+            break;
+          }
           try {
             await act();
             notice[flag] = true;
           } catch (err) {
+            if (stopping()) {
+              cutShort = true;
+              break;
+            }
             // A pull request that is gone will not take the comment later either. A 403 can be a
             // lock, which lasts, or a passing limit or sign-on rule, which does not: it is given up
             // after a day. A missing permission is for the operator to fix, so it is tried on.
@@ -254,8 +268,10 @@ export function createEngine(deps) {
           }
           await save();
         }
-        notice.tries += 1;
-        notice.nextTry = now() + Math.min(60, 2 ** notice.tries) * MINUTE;
+        if (!cutShort) {
+          notice.tries += 1;
+          notice.nextTry = now() + Math.min(60, 2 ** notice.tries) * MINUTE;
+        }
       }
       if (!notice.sent || !notice.commented) problems.push(`notice not delivered: ${id}`);
     }

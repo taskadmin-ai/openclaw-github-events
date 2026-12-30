@@ -992,6 +992,31 @@ test("a pass that is asked to stop asks nothing more, starts nothing, and loses 
   assert.equal(h.paused().length, 0);
 });
 
+test("a stop while a pull request comment is being prepared is no failed try", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 1 }, { stopping: () => h.stop });
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  // The stop arrives while the plugin looks for its own earlier comment, and cuts that read off.
+  const real = h.gh.fetch;
+  h.gh.fetch = async (url, init) => {
+    if (init.method === "GET" && String(url).includes("/issues/1/comments")) {
+      h.stop = true;
+      throw new DOMException("cancelled", "AbortError");
+    }
+    return real(url, init);
+  };
+  h.boot();
+  h.gh.reviews = []; h.end(); await h.tick();
+  assert.equal(h.gh.comments.length, 0);
+  assert.ok(!h.logs.some((l) => l.includes("could not comment")), "nothing is logged as a failure");
+  const waiting = Object.values(JSON.parse(h.saved).notices).find((n) => n.comment);
+  assert.deepEqual([waiting.commented, waiting.tries, waiting.nextTry], [false, 0, 0], "and the comment is not made to wait");
+
+  h.stop = false; h.gh.fetch = real; h.boot();
+  await h.tick(5000);
+  assert.equal(h.gh.comments.length, 1, "it is posted on the first pass after the restart");
+  assert.equal(h.paused().length, 1, "and the channel message is not repeated");
+});
+
 test("a pass with slow answers from GitHub is left within a moment when the plugin stops", async () => {
   // Wired as in the plugin: the loop's signal ends the client's reads and tells the engine to stop.
   const poller = createPoller({ everyMs: 5000, onError: (err) => { throw err; }, pass: () => h.engine.tick() });
