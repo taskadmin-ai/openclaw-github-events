@@ -32,12 +32,27 @@ export function plain(value, max = 120) {
     .replace(/\b(www)\./gi, "$1\u200b.");
 }
 
+/**
+ * What an error says, for a log line or a health report. Anything can be thrown, so this
+ * does not assume an `Error`.
+ * @param {unknown} err
+ */
+export const errorText = (err) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * @typedef {import("./sources.js").Candidate} Candidate
+ * @typedef {import("./rules.js").Rule["event"]} EventName
+ */
+
+/** @param {string} label @param {string} url */
 const link = (label, url) => `[${label}](<${url}>)`;
+/** @param {string} icon @param {string} name */
 const tag = (icon, name) => `${icon} **[${name}]**`;
 
+/** @param {Candidate} c */
 const workflowLine = (c) => `${link(plain(c.workflow), c.url)} failed on ${plain(c.branch)} in ${plain(c.repo)}`;
 
-/** The first message for a piece of work. @param {import("./sources.js").Candidate} c */
+/** The first message for a piece of work. @param {Candidate} c */
 export function openingMessage(c) {
   const head = tag(c.rule.icon, c.rule.name);
   if (c.event === "workflow_failed") return `${head} ${workflowLine(c)}`;
@@ -46,13 +61,14 @@ export function openingMessage(c) {
   return `${head} ${link(plain(c.label), c.url)}: ${plain(c.title)}${by}`;
 }
 
-/** Posted in the thread when more work arrives for the same item. */
+/** Posted in the thread when more work arrives for the same item. @param {Candidate} c @param {number} round */
 export function followUpMessage(c, round) {
   if (c.event === "review_requested") return `Review requested again (round ${round}).`;
   if (c.event === "pr_checks_failed") return `Checks failed again (attempt ${round}).`;
   return `Again: ${workflowLine(c)}`;
 }
 
+/** @type {Record<EventName, string>} */
 const WHAT = { review_requested: "reviews", workflow_failed: "work", pr_checks_failed: "fixes", branch_updated: "work" };
 
 /**
@@ -64,7 +80,10 @@ export function pauseMessage({ rule, where, url, reason, next, title = "Paused" 
   return [`${head} ${title}${on}`, reason, next].filter(Boolean).join("\n");
 }
 
-/** The pull request comment that goes with a pause. Fixed text and numbers only. */
+/**
+ * The pull request comment that goes with a pause. Fixed text and numbers only.
+ * @param {{ event: EventName, reason: string, marker: string }} comment
+ */
 export function pauseComment({ event, reason, marker }) {
   return [
     marker,

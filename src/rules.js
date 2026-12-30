@@ -28,7 +28,10 @@ const AUTHOR = /^(?:\*|[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?)$/;
 const REPORT_TO = /^(slack|discord):channel:([A-Za-z0-9]{1,40})$/;
 const SHORTCODE = /^:[a-z0-9_+-]{1,64}:$/;
 
-/** Fields each event needs besides name, event, repos and instructions. */
+/**
+ * Fields each event needs besides name, event, repos and instructions.
+ * @type {Record<keyof typeof DEFAULT_ICONS, Array<"workflows" | "branches" | "authors">>}
+ */
 const EVENT_FIELDS = {
   review_requested: [],
   workflow_failed: ["workflows", "branches"],
@@ -46,32 +49,42 @@ const COMMON_FIELDS = ["name", "event", "repos", "instructions", "icon", "report
  * @typedef {{ id: string, rule?: string, text: string, reportTo?: ReportTo }} Problem
  */
 
+/** @param {string} value */
 function isIcon(value) {
   if (SHORTCODE.test(value)) return true;
   const graphemes = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(value)];
   return graphemes.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value);
 }
 
-/** @returns {ReportTo | undefined} */
+/** @param {unknown} value @returns {ReportTo | undefined} */
 export function parseReportTo(value) {
   const m = typeof value === "string" ? REPORT_TO.exec(value.trim()) : null;
-  return m ? { channel: m[1], id: m[2], raw: m[0] } : undefined;
+  if (!m) return undefined;
+  const [raw = "", channel = "", id = ""] = m;
+  return { channel, id, raw };
 }
 
-/** True when `repo` ("acme/api" or "acme/*") lies inside the host's allowlist. */
+/**
+ * True when `repo` ("acme/api" or "acme/*") lies inside the host's allowlist.
+ * @param {string} repo @param {string[]} allowedRepos
+ */
 export function isRepoAllowed(repo, allowedRepos) {
   const lower = repo.toLowerCase();
-  const owner = lower.split("/")[0];
+  const owner = lower.split("/")[0] ?? "";
   return allowedRepos.includes(owner) || allowedRepos.includes(`${owner}/*`) ||
     (!lower.endsWith("/*") && allowedRepos.includes(lower));
 }
 
-/** True when a full repository name matches one of a rule's `repos`. */
+/** True when a full repository name matches one of a rule's `repos`. @param {Pick<Rule, "repos">} rule @param {string} repo */
 export function ruleCoversRepo(rule, repo) {
   const lower = repo.toLowerCase();
   return rule.repos.some((r) => r === lower || (r.endsWith("/*") && lower.startsWith(r.slice(0, -1))));
 }
 
+/**
+ * @param {unknown} value @param {RegExp} pattern @param {string} field @param {string} example
+ * @returns {{ list: string[] } | { error: string, list?: undefined }}
+ */
 function stringList(value, pattern, field, example) {
   if (!Array.isArray(value) || value.length === 0) return { error: `\`${field}\` must be a list with at least one entry` };
   const bad = value.find((v) => typeof v !== "string" || !pattern.test(v));
@@ -79,36 +92,43 @@ function stringList(value, pattern, field, example) {
   return { list: [...new Set(value)] };
 }
 
-/** @returns {{ rule?: Rule, error?: string }} */
+/**
+ * @param {any} raw one entry of `rules`, as the YAML parser returned it
+ * @param {ReportTo} fallback @param {string[]} allowedRepos
+ * @returns {{ rule?: Rule, error?: string }}
+ */
 function parseRule(raw, fallback, allowedRepos) {
   if (!Object.hasOwn(EVENT_FIELDS, raw.event)) {
     return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).join(", ")}` };
   }
-  const extra = EVENT_FIELDS[raw.event];
-  const unknown = Object.keys(raw).find((k) => !COMMON_FIELDS.includes(k) && !extra.includes(k));
+  /** @type {keyof typeof EVENT_FIELDS} */ const event = raw.event;
+  const extra = EVENT_FIELDS[event];
+  const unknown = Object.keys(raw).find((k) => !COMMON_FIELDS.includes(k) && !(/** @type {string[]} */ (extra)).includes(k));
   if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for ${raw.event}` };
 
   const repos = stringList(raw.repos, REPO, "repos", "acme/api");
-  if (repos.error) return { error: repos.error };
+  if (!repos.list) return { error: repos.error };
   for (const repo of repos.list) {
     if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `${raw.event} needs exact repositories, not ${repo}` };
     if (!isRepoAllowed(repo, allowedRepos)) return { error: `${repo} is not a repository this agent's host allows` };
   }
 
+  /** @type {{ workflows: string[], branches: string[], authors: string[] }} */
   const lists = { workflows: [], branches: [], authors: [] };
+  /** @type {Record<"workflows" | "branches" | "authors", [RegExp, string]>} */
   const checks = {
     workflows: [WORKFLOW, "ci.yml"], branches: [BRANCH, "main"], authors: [AUTHOR, "dependabot[bot]"],
   };
   for (const field of extra) {
     const parsed = stringList(raw[field], checks[field][0], field, checks[field][1]);
-    if (parsed.error) return { error: parsed.error };
+    if (!parsed.list) return { error: parsed.error };
     lists[field] = parsed.list;
   }
 
   if (typeof raw.instructions !== "string" || raw.instructions.trim() === "") return { error: "`instructions` is missing" };
   if (raw.instructions.length > MAX_INSTRUCTIONS) return { error: `\`instructions\` is longer than ${MAX_INSTRUCTIONS} characters. Move the detail to a skill` };
 
-  let icon = DEFAULT_ICONS[raw.event];
+  let icon = DEFAULT_ICONS[event];
   if (raw.icon !== undefined) {
     if (typeof raw.icon !== "string" || !isIcon(raw.icon.trim())) return { error: "`icon` must be one emoji or one :shortcode:" };
     icon = raw.icon.trim();
@@ -120,7 +140,7 @@ function parseRule(raw, fallback, allowedRepos) {
 
   return {
     rule: {
-      name: raw.name, event: raw.event, icon, reportTo,
+      name: raw.name, event, icon, reportTo,
       repos: repos.list.map((r) => r.toLowerCase()),
       workflows: lists.workflows, branches: lists.branches,
       authors: lists.authors.map((a) => a.toLowerCase()),
@@ -129,7 +149,7 @@ function parseRule(raw, fallback, allowedRepos) {
   };
 }
 
-/** How many separate things a rule polls GitHub for. */
+/** How many separate things a rule polls GitHub for. @param {Rule} rule */
 function watchCount(rule) {
   if (rule.event === "workflow_failed") return rule.repos.length * rule.workflows.length * rule.branches.length;
   if (rule.event === "branch_updated") return rule.repos.length * rule.branches.length;
@@ -144,12 +164,13 @@ function watchCount(rule) {
  * @returns {{ fatal?: string, reportTo?: ReportTo, rules: Rule[], problems: Problem[] }}
  */
 export function parseRules(source, allowedRepos) {
+  /** @param {string} fatal */
   const none = (fatal) => ({ fatal, rules: [], problems: [] });
-  let data;
+  /** @type {any} */ let data;
   try {
     const doc = parseDocument(source, { uniqueKeys: true });
     if (doc.errors.length) {
-      const line = doc.errors[0].linePos?.[0]?.line;
+      const line = doc.errors[0]?.linePos?.[0]?.line;
       return none(`it is not valid YAML${line ? ` (line ${line})` : ""}`);
     }
     data = doc.toJS({ maxAliasCount: 0 });
@@ -169,8 +190,9 @@ export function parseRules(source, allowedRepos) {
   /** @type {Problem[]} */ const problems = [];
   const names = new Set();
   let watches = 0;
-  data.rules.forEach((raw, index) => {
+  data.rules.forEach((/** @type {any} */ raw, /** @type {number} */ index) => {
     const named = raw && typeof raw === "object" && typeof raw.name === "string" && NAME.test(raw.name) ? raw.name : undefined;
+    /** @param {string} text */
     const refuse = (text) => problems.push({
       id: `rule:${named ?? index + 1}`, rule: named, text,
       reportTo: parseReportTo(raw?.report_to) ?? reportTo,
@@ -179,7 +201,7 @@ export function parseRules(source, allowedRepos) {
     if (names.has(named)) return refuse("another rule already has this name");
     names.add(named);
     const { rule, error } = parseRule(raw, reportTo, allowedRepos);
-    if (!rule) return refuse(error);
+    if (!rule) return refuse(error ?? "it is not valid");
     if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
     watches += watchCount(rule);
     rules.push(rule);

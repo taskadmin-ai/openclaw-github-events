@@ -2,6 +2,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { errorText } from "./messages.js";
 
 /**
  * The session a chat thread uses for replies. Running the work in that same session means a
@@ -17,7 +18,7 @@ export function threadSessionKey(agentId, reportTo, messageId) {
     : `agent:${agentId}:${reportTo.channel}:channel:${reportTo.id.toLowerCase()}:thread:${messageId}`;
 }
 
-/** The state file. Written whole and swapped in, and only when something changed. */
+/** The state file. Written whole and swapped in, and only when something changed. @param {string} file */
 export function createStateStore(file) {
   let last = "";
   return {
@@ -28,11 +29,12 @@ export function createStateStore(file) {
         last = text;
         return value && typeof value === "object" && value.version === 1 ? value : {};
       } catch (err) {
-        if (err?.code === "ENOENT") return {};
+        if (err instanceof Error && /** @type {NodeJS.ErrnoException} */ (err).code === "ENOENT") return {};
         // Starting over would repeat work and messages, so a damaged file stops the plugin.
-        throw new Error(`the state file cannot be used (${err?.message ?? err}). Repair or remove ${file}`);
+        throw new Error(`the state file cannot be used (${errorText(err)}). Repair or remove ${file}`);
       }
     },
+    /** @param {unknown} state */
     async save(state) {
       const text = JSON.stringify(state, null, 1);
       if (text === last) return;
@@ -51,7 +53,9 @@ export function createStateStore(file) {
  * @param {(argv: string[]) => Promise<{ code: number | null, stdout: string }>} run
  */
 export function createCommittedCheck(run) {
+  /** @param {string} file */
   return async function isCommitted(file) {
+    /** @param {...string} args */
     const git = (...args) => run(["git", "-C", dirname(file), ...args]);
     const tracked = await git("ls-files", "--error-unmatch", "--", basename(file));
     if (tracked.code !== 0) return false;
@@ -66,6 +70,7 @@ export function createCommittedCheck(run) {
  * @param {{ sendBatch: (params: any) => Promise<any>, agentId: string, config: () => any }} deps
  */
 export function createSender({ sendBatch, agentId, config }) {
+  /** @param {{ channel: string, target: string, text: string, threadId?: string }} message */
   return async function send({ channel, target, text, threadId }) {
     const result = await sendBatch({
       cfg: config(), channel, to: target, payloads: [{ text }], session: { agentId }, ...(threadId ? { threadId } : {}),
@@ -85,6 +90,7 @@ export function createSender({ sendBatch, agentId, config }) {
 export function createRunCheck(subagent, getSession) {
   /** @type {Map<string, string>} */
   const current = new Map();
+  /** @param {{ runId: string, sessionKey: string }} run @returns {Promise<"running" | "ok" | "error" | "unknown">} */
   return async function checkRun({ runId, sessionKey }) {
     const id = current.get(runId) ?? runId;
     const res = await subagent.waitForRun({ runId: id, timeoutMs: 500 });
