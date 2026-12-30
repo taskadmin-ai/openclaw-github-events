@@ -30,3 +30,19 @@ jobs:
           npm pack "openclaw@${{ matrix.openclaw }}" --ignore-scripts --pack-destination .openclaw-sdk
           tar -xzf .openclaw-sdk/openclaw-*.tgz -C .openclaw-sdk
       - run: npm run typecheck
+
+  # `engines` also allows Node 24. The types are those of the Node in .nvmrc, so the type
+  # check cannot notice an API that 24 lacks. Running the tests there can.
+  oldest-node:
+    name: test (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run check-example
