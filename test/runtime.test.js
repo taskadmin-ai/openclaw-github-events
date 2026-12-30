@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,8 +9,10 @@ import { count, errorText, plain, plural } from "../src/messages.js";
 import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
 import { resolveModel, resolveSettings } from "../src/settings.js";
 
-const run = (argv) => new Promise((resolve) => {
-  execFile(argv[0], argv.slice(1), (err, stdout) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout }));
+// A shell may already set what protects a Git lookup. The tests start from an environment without it.
+const { GIT_NO_LAZY_FETCH: _lazy, GIT_ALLOW_PROTOCOL: _protocols, ...plainEnv } = process.env;
+const run = (argv, env = {}) => new Promise((resolve) => {
+  execFile(argv[0], argv.slice(1), { env: { ...plainEnv, ...env } }, (err, stdout) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout }));
 });
 
 const commit = (dir) => run(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]);
@@ -75,6 +77,18 @@ test("the committed check runs no program that the checkout's own Git config nam
   // The same checkout does run it for the commands the check used before, so the setup is real.
   await run(["git", "-C", dir, "status", "--porcelain"]);
   assert.equal(existsSync(ran), true, "git status runs it");
+  await unlink(ran);
+
+  // A lookup becomes a fetch when an object is missing. The checkout allows the transport
+  // itself, which beats a `protocol.allow` given on the command line, and removes an object.
+  await writeFile(path, "a");
+  for (const [key, value] of [["core.repositoryformatversion", "1"], ["protocol.ssh.allow", "always"]]) await run(["git", "-C", dir, "config", key, value]);
+  const head = (await run(["git", "-C", dir, "rev-parse", "HEAD"])).stdout.trim();
+  await unlink(join(dir, ".git", "objects", head.slice(0, 2), head.slice(2)));
+  assert.equal(await isCommitted(path, await readFile(path)), false, "the commit cannot be read, so nothing counts as committed");
+  assert.equal(existsSync(ran), false, "and nothing was fetched to find out");
+  await run(["git", "-c", "protocol.allow=never", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD:./github.yml"]);
+  assert.equal(existsSync(ran), true, "without the two variables, the same lookup starts the planted program");
 });
 
 test("the state file: missing is a fresh start, damaged stops", async () => {
