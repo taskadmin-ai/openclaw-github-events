@@ -210,7 +210,7 @@ The limits in the table above are host settings too.
 - A review requested again within one poll of the last review counts as the same round.
 - A run that fails and is rerun successfully before the next poll is not seen.
 - A workflow stopped by its time limit counts as cancelled, not failed.
-- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by repository, at the cost of one more search, and is not taken as done.
+- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by pull request and is not taken as done. If GitHub gives no answer for an hour after the run has ended, the channel is told and the next request gets its turn.
 - At most 500 check runs per commit are read.
 - The search for review requests in internal repositories has not run against a real one yet.
 - For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.

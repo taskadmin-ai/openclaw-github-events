@@ -73,6 +73,38 @@ export async function pollReviewRequests(github, rules, settings, repo) {
   return { candidates: [...found.values()], read, left };
 }
 
+/** The login of the account the token belongs to, in lower case. @param {import("./github.js").GitHub} github */
+export async function whoAmI(github) {
+  const body = await github.get("/user");
+  if (typeof body?.login !== "string" || body.login === "") throw new GitHubError("GitHub did not say whose token this is", 200);
+  return body.login.toLowerCase();
+}
+
+/**
+ * Whether this account's review is still requested on one pull request. Unlike the search,
+ * the answer does not depend on how many other requests are open. `undefined` means that
+ * this call cannot tell: a team is requested, team requests count, and only the search
+ * knows which teams the account is in.
+ *
+ * @param {import("./github.js").GitHub} github @param {{ repo: string, number: number }} pr
+ * @param {string} login @param {{ includeTeamRequests: boolean }} settings
+ * @returns {Promise<boolean | undefined>}
+ */
+export async function reviewStillRequested(github, { repo, number }, login, settings) {
+  let pr;
+  try {
+    pr = await github.get(`/repos/${repo}/pulls/${number}`);
+  } catch (err) {
+    if (err instanceof GitHubError && err.status === 404) return false; // gone, or out of the token's sight
+    throw err;
+  }
+  if (pr?.state === "closed") return false;
+  if (pr?.state !== "open" || !Array.isArray(pr.requested_reviewers)) throw new GitHubError("GitHub returned no pull request", 200);
+  if (pr.requested_reviewers.some((u) => String(u?.login).toLowerCase() === login)) return true;
+  const teams = Array.isArray(pr.requested_teams) ? pr.requested_teams.length : 0;
+  return settings.includeTeamRequests && teams > 0 ? undefined : false;
+}
+
 /**
  * Reads the checks of one commit. Fine-grained tokens cannot read check runs at all, so
  * without that access the workflow runs of the commit are used instead. Commit statuses

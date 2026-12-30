@@ -154,11 +154,57 @@ test("with more requests than one page, a request that left the page is asked fo
   await h.tick(); await h.tick();
   assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["active", 1], "only off the page: its run goes on alone");
   h.gh.reviews = [{ n: 2 }, { n: 3 }];
-  h.gh.repoSearchDown = true; await h.tick();
+  h.gh.pullDown = true; await h.tick();
   assert.equal(h.engine.state.items[key].status, "active", "no answer about it is no answer");
-  h.gh.repoSearchDown = false; await h.tick();
+  h.gh.pullDown = false; await h.tick();
   assert.equal(h.engine.state.items[key].status, "done", "really gone");
   assert.equal(h.started.length, 2, "and the next request gets the slot");
+});
+
+test("a finished review frees its slot however many requests its repository has", async () => {
+  const h = harness(file(REVIEWS));
+  h.gh.reviews = Array.from({ length: 102 }, (_, i) => ({ n: i + 1 }));
+  await h.tick();
+  assert.equal(h.started.length, 1);
+  h.gh.reviews = h.gh.reviews.slice(1); h.end();
+  await h.tick();
+  assert.equal(h.engine.state.items["review_requested:acme/web#1"].status, "done", "101 other requests in the repository do not hide that");
+  assert.equal(h.started.length, 2);
+});
+
+test("when GitHub never says whether a finished review went through, a person is told and the slot is freed", async () => {
+  const h = harness(file(REVIEWS), { jobTimeoutSeconds: 300 });
+  const key = "review_requested:acme/api#1";
+  h.gh.reviews = [{ n: 1, repo: "acme/api" }]; await h.tick();
+  h.gh.pageSize = 1; h.gh.pullDown = true;
+  h.gh.reviews = [{ n: 2 }, { n: 3 }];
+  h.end(); await h.tick(); await h.tick();
+  assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["active", 1], "it waits for an answer at first");
+  for (let i = 0; i < 6; i += 1) await h.tick();
+  const told = h.paused().filter((t) => t.includes("acme/api#1"));
+  assert.equal(told.length, 1, "told once");
+  assert.match(told[0], /does not tell me whether my review went through/);
+  assert.equal(h.engine.state.items[key].status, "stuck");
+  assert.match(h.failures.at(-1), /stuck: acme\/api#1/, "and the service is not healthy meanwhile");
+  assert.equal(h.started.length, 2, "the next request has the slot");
+  h.gh.pullDown = false; h.end(); await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "the answer ends it after all");
+});
+
+test("a request through a team is asked for with the search, which knows the account's teams", async () => {
+  const h = harness(file(REVIEWS), { includeTeamRequests: true });
+  const key = "review_requested:acme/api#1";
+  h.gh.reviews = [{ n: 1, repo: "acme/api", viaTeam: true }]; await h.tick();
+  h.gh.pageSize = 1;
+  h.gh.reviews = [{ n: 2 }, { n: 1, repo: "acme/api", viaTeam: true }];
+  await h.tick();
+  assert.equal(h.engine.state.items[key].status, "active", "still requested through its team");
+  h.gh.repoSearchDown = true; h.gh.otherTeams = true;
+  h.gh.reviews = [{ n: 2 }, { n: 3 }];
+  await h.tick();
+  assert.equal(h.engine.state.items[key].status, "active", "another team is requested and the search gives no answer");
+  h.gh.repoSearchDown = false; await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "the search says it is not one of the account's teams");
 });
 
 test("a review that waits for its retry ends when the request is withdrawn", async () => {
@@ -598,6 +644,44 @@ test("a restart in the middle of a run does not start it again", async () => {
   h.runs.run1 = "unknown";
   await h.tick(3600_000); await h.tick(); await h.tick();
   assert.equal(h.started.length, 2, "a run nobody knows any more is retried after the job timeout");
+});
+
+test("every message with a number reads right for one and for many", async () => {
+  const texts = [];
+  // One fix attempt, one try.
+  const fix = harness(file(DEPS), { maxFixAttempts: 1, maxAttempts: 1 });
+  await fix.tick();
+  fix.gh.failing = [failingPr(1, SHA("2"))]; await fix.tick();
+  fix.end(); fix.gh.failing = [failingPr(1, SHA("3"))]; await fix.tick(); await fix.tick();
+  assert.match(fix.paused()[0], /I've had 1 attempt at this pull request/);
+  texts.push(...fix.texts(), ...fix.gh.comments.map((c) => c.body));
+  // One review round, one try, one run a day.
+  const round = harness(file(REVIEWS), { maxReviewRounds: 1, maxAttempts: 1, maxRunsPerRulePerDay: 1 });
+  round.gh.reviews = [{ n: 1 }, { n: 2 }]; await round.tick();
+  round.gh.reviews = [{ n: 2 }]; await round.tick(); await round.tick();
+  assert.ok(round.paused().some((t) => /limit of 1 review round,/.test(t)));
+  assert.ok(round.paused().some((t) => /has started 1 run today/.test(t)));
+  texts.push(...round.texts(), ...round.gh.comments.map((c) => c.body));
+  const failed = harness(file(REVIEWS, DOCS), { maxAttempts: 1 });
+  failed.gh.reviews = [{ n: 1 }]; await failed.tick();
+  failed.end(); await failed.tick(); await failed.tick();
+  assert.ok(failed.paused().some((t) => /did not get done in 1 attempt\./.test(t)));
+  failed.gh.heads.main = SHA("b"); failed.gh.reviews = []; await failed.tick();
+  failed.end("error"); await failed.tick();
+  assert.ok(failed.paused().some((t) => /My run failed 1 time\./.test(t)));
+  texts.push(...failed.texts());
+  // One rule in an outage, and a first page that holds one request.
+  const out = harness(file(NIGHTLY));
+  out.gh.down = true;
+  for (let i = 0; i < 12; i += 1) await out.tick();
+  assert.match(out.paused()[0], /\nAffected rule: nightly$/);
+  const many = harness(file(REVIEWS));
+  many.gh.pageSize = 1; many.gh.reviews = [{ n: 1 }, { n: 2 }]; await many.tick();
+  assert.ok(many.paused().some((t) => /GitHub lists 2 open review requests for my account\. I can look at 1 at a time/.test(t)));
+  texts.push(...out.texts(), ...many.texts());
+
+  assert.ok(texts.length > 8);
+  for (const text of texts) assert.doesNotMatch(text, /\b1 (attempts|times|runs|rules|review rounds|open review requests)\b|\(s\)|\ball 1\b/, text);
 });
 
 // ---- rules ----

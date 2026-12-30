@@ -40,7 +40,7 @@ export function fakeGitHub() {
     calls: [], down: false, status: 0, headers: {}, visibility: { "acme/web": "private", "acme/api": "private" },
     reviews: [], failing: [], runs: [], jobs: {}, heads: { main: SHA("a") }, prState: "open", comments: [], commentsDown: false,
     missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
-    pageSize: 100, repoSearchDown: false,
+    pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false,
   };
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
@@ -62,8 +62,8 @@ export function fakeGitHub() {
       const repo = / repo:([^ &]+)/.exec(path)?.[1];
       if (repo && gh.repoSearchDown) return reply({}, 502);
       const found = gh.reviews.filter((p) => (gh.visibility[p.repo ?? "acme/web"] === "internal") === internal && (!repo || (p.repo ?? "acme/web") === repo));
-      const page = repo ? found : found.slice(0, gh.pageSize);
-      return reply({ total_count: repo ? found.length : gh.reviewTotal ?? found.length, incomplete_results: false, items: page.map(pr) });
+      const total = repo ? found.length : gh.reviewTotal ?? found.length;
+      return reply({ total_count: total, incomplete_results: false, items: found.slice(0, gh.pageSize).map(pr) });
     }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\?/.exec(path))) {
       return reply(gh.failing.filter((p) => (p.repo ?? "acme/web") === m[1]).map((p) => ({
@@ -95,7 +95,17 @@ export function fakeGitHub() {
     if ((m = /\/actions\/runs\/(\d+)\/jobs/.exec(path))) return reply({ jobs: gh.jobs[m[1]] ?? [{ conclusion: "failure", steps: [{ conclusion: "failure" }] }] });
     if ((m = /\/actions\/jobs\/(\d+)/.exec(path))) return reply(gh.jobs[m[1]]);
     if ((m = /\/git\/ref\/heads\/(.+)$/.exec(path))) return gh.heads[m[1]] ? reply({ ref: `refs/heads/${m[1]}`, object: { sha: gh.heads[m[1]] } }) : reply({}, 404);
-    if (/\/pulls\/\d+$/.test(path)) return reply({ state: gh.prState });
+    if (path === "/user") return reply({ login: "Octobot" });
+    if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path))) {
+      if (gh.pullDown) return reply({}, 502);
+      // `viaTeam` marks a request that reaches the account through one of its teams.
+      const request = gh.reviews.find((p) => (p.repo ?? "acme/web") === m[1] && String(p.n) === m[2]);
+      return reply({
+        state: gh.prState,
+        requested_reviewers: request && !request.viaTeam ? [{ login: "Octobot" }] : [],
+        requested_teams: [...(request?.viaTeam ? [{ slug: "reviewers" }] : []), ...(gh.otherTeams ? [{ slug: "others" }] : [])],
+      });
+    }
     if (/\/issues\/\d+\/comments/.test(path)) {
       if (init.method === "GET") return reply(gh.comments);
       if (gh.commentsDown) return reply({}, 502);

@@ -47,7 +47,8 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - GitHub's search can miss a failed check for a long time. List pull requests directly.
 - GitHub's search can also answer with an incomplete list. That is a failed call, not a shorter list.
 - A 403 is not always a missing permission. It can be a passing limit, so never let one switch something off for good.
-- One page of a longer list proves nothing about what is missing from it. Ask for the missing thing before acting on its absence.
+- One page of a longer list proves nothing about what is missing from it. Ask for the missing thing itself before acting on its absence, with a call whose answer does not depend on the size of the list.
+- "Unknown" needs an end. Once a run is over, waiting for an answer that never comes holds its slot for good, so put a time limit on it and tell a person.
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
@@ -67,6 +68,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - A new or changed rule setting also needs `schema/github-events.schema.json`, `README.md` and `examples/github.yml`. A new host setting needs `openclaw.plugin.json` and `README.md`. A new GitHub call may need the permissions table in `README.md`.
 - Add settings when someone needs them, not before.
 - Write docs and messages in short, plain sentences.
+- A message that carries a number takes its word from `count()` or `plural()` in `src/messages.js`, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
 
 - A message that carries a number takes its word from `count()` or `plural()` in `src/messages.js`, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
 ## Releasing

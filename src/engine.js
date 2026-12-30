@@ -5,6 +5,7 @@ import { count, followUpMessage, handoff, openingMessage, pauseComment, pauseMes
 import { ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
+  reviewStillRequested, whoAmI,
 } from "./sources.js";
 
 const MINUTE = 60_000;
@@ -59,6 +60,8 @@ export function createEngine(deps) {
   let reviewList;
   /** Review requests that are missing from a partial list, and that could not be asked for one by one. */
   let reviewUnknown = new Set();
+  /** The login of the token's account, asked for once when it is first needed. */
+  let me;
   let lastHealth = "";
 
   const save = () => deps.store.save(state);
@@ -336,25 +339,37 @@ export function createEngine(deps) {
 
   /**
    * With more open requests than one page holds, a request that is missing from the page may
-   * only have moved off it. Work that would be ended by that is asked for by repository.
-   * Whatever cannot be told stays as it is.
+   * only have moved off it. Work that would be ended by that is asked for by pull request,
+   * which gives an answer however many other requests are open. Only when a team is
+   * requested does the search have to say, for that one repository, whether it is one of the
+   * account's teams. Whatever cannot be told is marked as unknown and stays as it is.
    */
   async function findOffPage(reviewRules) {
     const open = Object.values(state.items).filter((i) =>
       i.event === "review_requested" && ["active", "stuck", "retry"].includes(i.status) && !reviewList.has(i.key));
-    for (const repo of new Set(open.map((i) => i.repo))) {
-      let found;
+    /** @type {Map<string, Set<string> | undefined>} */ const searched = new Map();
+    for (const item of open) {
+      let requested; // true, false, or undefined when GitHub gives no answer
       try {
-        const one = await pollReviewRequests(github, reviewRules, settings, repo);
-        if (one.left === 0) found = new Map(one.candidates.map((c) => [c.key, c]));
+        me ??= await whoAmI(github);
+        requested = await reviewStillRequested(github, item, me, settings);
+        if (requested === undefined) {
+          if (!searched.has(item.repo)) {
+            const one = await pollReviewRequests(github, reviewRules, settings, item.repo);
+            searched.set(item.repo, one.left === 0 ? new Set(one.candidates.map((c) => c.key)) : undefined);
+          }
+          requested = searched.get(item.repo)?.has(item.key);
+        }
       } catch (err) {
-        logger.warn(`github-events: could not ask for the review requests of ${repo}, nothing changed: ${err?.message ?? err}`);
+        logger.warn(`github-events: could not ask about the review request on ${item.label}, nothing changed: ${err?.message ?? err}`);
       }
-      for (const item of open) {
-        if (item.repo !== repo) continue;
-        const candidate = found?.get(item.key);
-        if (candidate) reviewList.set(item.key, candidate);
-        else if (!found) reviewUnknown.add(item.key);
+      const rule = reviewRules.find((r) => ruleCoversRepo(r, item.repo));
+      if (requested === undefined) reviewUnknown.add(item.key);
+      else if (requested && rule) {
+        reviewList.set(item.key, {
+          key: item.key, event: "review_requested", rule, repo: item.repo, number: item.number,
+          url: item.url, label: item.label, revision: "requested",
+        });
       }
     }
   }
@@ -453,6 +468,16 @@ export function createEngine(deps) {
         continue;
       }
       if (item.event === "review_requested") {
+        if (reviewList && reviewUnknown.has(item.key)) {
+          // The run is over and GitHub does not say whether its review went through. Waiting
+          // without an end would hold a slot without an end, so after a while a person is told.
+          if (now() - item.endedAt < settings.jobTimeoutSeconds * 1000) continue;
+          pauseItem(`unknown:${item.key}:round-${item.round}`, item, rule,
+            "My run has ended, but GitHub does not tell me whether my review went through. I've stopped waiting for an answer.");
+          item.status = "stuck";
+          await clearMarker(item);
+          continue;
+        }
         // GitHub's list can lag a submitted review. Only a fresh list after the wait counts.
         if (!listed || now() - item.endedAt < settings.settleSeconds * 1000) continue;
       } else if (item.outcome === "ok") {
