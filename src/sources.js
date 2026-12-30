@@ -10,6 +10,8 @@ const SHA = /^[0-9a-f]{40,64}$/;
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 /** A check that never reports must not hide a failure for ever. */
 const PENDING_GRACE_MS = 60 * 60 * 1000;
+/** After a refused check-runs call, workflow runs are used for this long before asking again. */
+const CHECKS_RETRY_MS = 60 * 60 * 1000;
 
 /**
  * @typedef {import("./rules.js").Rule} Rule
@@ -34,12 +36,16 @@ const search = (q) => `/search/issues?q=${encodeURIComponent(q)}&sort=updated&or
  * repository takes the request.
  *
  * @param {import("./github.js").GitHub} github @param {Rule[]} rules @param {{ includeTeamRequests: boolean }} settings
- * @returns {Promise<Candidate[]>}
+ * @returns {Promise<{ candidates: Candidate[], read: number, left: number }>} `read` counts the
+ *   open requests on the one page that is read, `left` the ones that did not fit on it
  */
 export async function pollReviewRequests(github, rules, settings) {
   const who = settings.includeTeamRequests ? "review-requested:@me" : "user-review-requested:@me";
   const body = await github.get(search(`is:pr is:open is:private ${who}`));
   if (!Array.isArray(body?.items)) throw new GitHubError("GitHub search returned no list", 200);
+  // An incomplete list leaves requests out, and a request that is gone means "reviewed".
+  if (body.incomplete_results === true) throw new GitHubError("GitHub search returned an incomplete list", 200);
+  const left = Math.max(0, (Number.isSafeInteger(body.total_count) ? body.total_count : 0) - body.items.length);
   /** @type {Candidate[]} */ const out = [];
   for (const item of body.items) {
     const pr = parsePrUrl(item?.html_url);
@@ -51,7 +57,7 @@ export async function pollReviewRequests(github, rules, settings) {
       revision: "requested", title: item.title, author: item.user?.login, fromBot: item.user?.type === "Bot",
     });
   }
-  return out;
+  return { candidates: out, read: body.items.length, left };
 }
 
 /**
@@ -59,10 +65,14 @@ export async function pollReviewRequests(github, rules, settings) {
  * without that access the workflow runs of the commit are used instead. Commit statuses
  * are read either way. A check counts as `running`, `failed` or neither.
  *
- * @param {import("./github.js").GitHub} github
+ * A refusal is remembered per repository and only for a while. A 403 can also be a passing
+ * problem, and it must not turn check runs off everywhere until the next restart.
+ *
+ * @param {import("./github.js").GitHub} github @param {() => number} [now]
  */
-export function createCheckReader(github) {
-  let canReadChecks = true;
+export function createCheckReader(github, now = Date.now) {
+  /** @type {Map<string, number>} Repositories whose check runs were refused, and when to ask again. */
+  const refusedUntil = new Map();
 
   async function checkRuns(repo, sha) {
     const body = await github.poll(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
@@ -84,12 +94,13 @@ export function createCheckReader(github) {
 
   return async function readChecks(repo, sha) {
     let checks;
-    if (canReadChecks) {
+    if ((refusedUntil.get(repo) ?? 0) <= now()) {
       try {
         checks = await checkRuns(repo, sha);
+        refusedUntil.delete(repo);
       } catch (err) {
         if (!(err instanceof GitHubError) || err.status !== 403) throw err;
-        canReadChecks = false;
+        refusedUntil.set(repo, now() + CHECKS_RETRY_MS);
       }
     }
     checks ??= await workflowRuns(repo, sha);

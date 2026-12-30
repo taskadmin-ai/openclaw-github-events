@@ -34,6 +34,13 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run check-example
+      - name: Get the OpenClaw SDK types the package was built against
+        run: |
+          sdk="$(node -p 'require("./package.json").openclaw.build.pluginSdkVersion')"
+          mkdir -p .openclaw-sdk
+          npm pack "openclaw@$sdk" --ignore-scripts --pack-destination .openclaw-sdk
+          tar -xzf .openclaw-sdk/openclaw-*.tgz -C .openclaw-sdk
+      - run: npm run typecheck
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

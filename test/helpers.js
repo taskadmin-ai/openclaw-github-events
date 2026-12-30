@@ -39,7 +39,7 @@ export function fakeGitHub() {
   const gh = {
     calls: [], down: false, status: 0, headers: {}, visibility: { "acme/web": "private", "acme/api": "private" },
     reviews: [], failing: [], runs: [], jobs: {}, heads: { main: SHA("a") }, prState: "open", comments: [], commentsDown: false,
-    missingWorkflow: false, noChecks: false, etagHits: 0,
+    missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
   };
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
@@ -53,7 +53,10 @@ export function fakeGitHub() {
       new Response(status === 204 || status === 304 ? null : JSON.stringify(body), { status, headers: { ...gh.headers, ...headers } });
     if (gh.status) return reply({}, gh.status);
     let m;
-    if (path.startsWith("/search/issues")) return reply({ items: gh.reviews.map(pr) });
+    if (path.startsWith("/search/issues")) {
+      if (gh.incomplete) return reply({ total_count: gh.reviews.length, incomplete_results: true, items: [] });
+      return reply({ total_count: gh.reviewTotal ?? gh.reviews.length, incomplete_results: false, items: gh.reviews.map(pr) });
+    }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\?/.exec(path))) {
       return reply(gh.failing.filter((p) => (p.repo ?? "acme/web") === m[1]).map((p) => ({
         ...pr(p), head: { sha: p.sha, repo: { full_name: p.fork ? "stranger/web" : m[1] } },

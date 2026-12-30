@@ -57,6 +57,7 @@ test("the round limit is announced as soon as the last round ends, once, also ac
     h.gh.reviews = []; await h.tick();
   }
   assert.match(h.started[1].message, /last automatic round/);
+  assert.doesNotMatch(h.started[1].message, /approve/i, "the verdict is the rule's to give");
   assert.equal(h.paused().length, 1, "without waiting for another request");
   assert.match(h.paused()[0], /limit of 2 review rounds/);
   assert.equal(h.gh.comments.length, 1);
@@ -108,6 +109,50 @@ test("a request from a repository no rule covers is ignored", async () => {
   h.gh.reviews = [{ n: 1 }];
   await h.tick();
   assert.deepEqual([h.started.length, h.sent.length], [0, 0]);
+});
+
+test("an incomplete search answer changes nothing", async () => {
+  const h = harness(file(REVIEWS));
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.gh.incomplete = true; await h.tick(); await h.tick();
+  assert.equal(h.engine.state.items["review_requested:acme/web#1"].status, "active", "an empty list here is no submitted review");
+  h.gh.incomplete = false; await h.tick();
+  assert.equal(h.started.length, 1, "no second round");
+});
+
+test("review requests past the first page are announced once, until they fit again", async () => {
+  const h = harness(file(REVIEWS));
+  h.gh.reviews = [{ n: 1 }]; h.gh.reviewTotal = 140;
+  await h.tick(); await h.tick();
+  assert.equal(h.paused().length, 1);
+  assert.match(h.paused()[0], /Too many open review requests\n.*140 open review requests/);
+  h.gh.reviewTotal = undefined; await h.tick();
+  h.gh.reviewTotal = 101; await h.tick();
+  assert.equal(h.paused().length, 2, "announced again when it comes back");
+});
+
+test("a pull request at its round limit keeps that limit while the request stays open", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
+  for (let i = 0; i < 2; i += 1) {
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reviews = []; await h.tick();
+  }
+  h.gh.reviews = [{ n: 1 }];
+  for (let day = 0; day < 40; day += 1) await h.tick(24 * 60 * 60 * 1000);
+  assert.deepEqual([h.started.length, h.paused().length], [2, 1]);
+  h.gh.reviews = [];
+  for (let day = 0; day < 40; day += 1) await h.tick(24 * 60 * 60 * 1000);
+  assert.equal(JSON.parse(h.saved).items["review_requested:acme/web#1"], undefined, "forgotten 30 days after it was last seen");
+});
+
+test("a start problem ends when its work is withdrawn", async () => {
+  const h = harness(file(REVIEWS));
+  h.sendDown = true; h.gh.reviews = [{ n: 1 }];
+  await h.tick();
+  assert.match(h.failures.at(-1), /chat is down/);
+  h.gh.reviews = []; h.sendDown = false;
+  await h.tick();
+  assert.equal(h.failures.at(-1), "ok");
 });
 
 // ---- workflows ----
@@ -280,6 +325,45 @@ test("a token that cannot read checks falls back to workflow runs, and only the 
   assert.equal(h.paused().length, 0);
 });
 
+test("a used-up fix limit holds while the pull request stays open and failing", async () => {
+  const h = harness(file(DEPS));
+  await h.tick();
+  for (const c of ["2", "3", "4"]) { h.gh.failing = [failingPr(1, SHA(c))]; await h.tick(); h.end(); await h.tick(); }
+  for (let day = 0; day < 40; day += 1) await h.tick(24 * 60 * 60 * 1000);
+  assert.deepEqual([h.started.length, h.paused().length], [3, 1]);
+});
+
+test("a crashed fix run is not retried on a pull request that no longer fails", async () => {
+  const h = harness(file(DEPS));
+  await h.tick();
+  h.gh.failing = [failingPr(1, SHA("2"))]; await h.tick();
+  h.gh.failing = []; h.end("error");
+  await h.tick(); await h.tick();
+  assert.equal(h.started.length, 1, "closed or green: nothing to retry");
+  assert.equal(h.engine.state.items["pr_checks_failed:deps:acme/web#1"].status, "done");
+  h.gh.failing = [failingPr(1, SHA("2"))]; await h.tick();
+  assert.equal(h.started.length, 2, "the same commit failing again is not lost");
+  assert.match(h.started[1].message, /run 2 of 3 for this pull request, attempt 1/);
+});
+
+test("refused check runs are asked for again after an hour, repository by repository", async () => {
+  const h = harness(file(DEPS.replace("[acme/web]", "[acme/web, acme/api]")));
+  await h.tick();
+  const asked = (repo) => h.gh.calls.filter((c) => c.includes(`${repo}/commits`) && c.includes("check-runs")).length;
+  const failed = [{ status: "completed", conclusion: "failure" }];
+  h.gh.noChecks = true;
+  h.gh.failing = [failingPr(1, SHA("2"), { checks: failed, runs: [] })];
+  await h.tick(); await h.tick();
+  assert.deepEqual([asked("acme/web"), asked("acme/api"), h.started.length], [1, 0, 0], "only workflow runs are seen, and they are fine");
+  h.gh.noChecks = false;
+  h.gh.failing.push(failingPr(2, SHA("3"), { repo: "acme/api", checks: failed }));
+  await h.tick();
+  assert.deepEqual([asked("acme/web"), asked("acme/api"), h.started.length], [1, 1, 1], "the other repository never lost its check runs");
+  h.end(); await h.tick(60 * 60 * 1000);
+  assert.equal(asked("acme/web"), 2);
+  assert.equal(h.started.length, 2, "the failure that only check runs show is found");
+});
+
 // ---- branches ----
 
 test("a branch: no start on first sight, one run per move, moves during a run are combined", async () => {
@@ -382,6 +466,18 @@ test("a missing token permission is named", async () => {
   for (let i = 0; i < 12; i += 1) await h.tick();
   assert.equal(h.paused().length, 1);
   assert.match(h.paused()[0], /the token has no permission for actions: read/);
+});
+
+test("a renamed or moved repository is named as such, and its redirect is not followed", async () => {
+  const h = harness(file(DOCS));
+  await h.tick();
+  h.gh.status = 301; h.gh.headers = { location: "https://api.github.com/repositories/1" };
+  const calls = h.gh.calls.length;
+  for (let i = 0; i < 12; i += 1) await h.tick();
+  assert.equal(h.paused().length, 1);
+  assert.match(h.paused()[0], /renamed or moved, so its rule needs the new name/);
+  assert.ok(h.gh.calls.slice(calls).every((c) => c.includes("/repos/acme/web/")), "no call to the new address");
+  assert.equal(h.started.length, 0);
 });
 
 test("when chat is down nothing starts unseen, and it starts once chat is back", async () => {

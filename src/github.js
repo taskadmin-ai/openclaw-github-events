@@ -78,7 +78,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
           ...(known ? { "If-None-Match": known.etag } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
-        redirect: "error", // a renamed or moved repository must not pass as the one in the rule
+        redirect: "manual", // a renamed or moved repository must not pass as the one in the rule
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -86,6 +86,8 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
     }
     if (noteLimits(resource, res)) throw new RateLimited(blockedUntil.get(resource) ?? now() + 60_000);
     if (res.status === 304 && known) return known.body;
+    // Never followed. The engine says that the rule needs the new name.
+    if (res.status >= 300 && res.status < 400) throw new GitHubError(`GitHub answered with a redirect (HTTP ${res.status})`, res.status);
     if (!res.ok) throw new GitHubError(`GitHub returned HTTP ${res.status}`, res.status, missingPermission(res));
     if (res.status === 204) return undefined;
     const json = await res.json();

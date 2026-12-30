@@ -21,7 +21,8 @@ const MAX_WATCHES = 50;
 const MAX_INSTRUCTIONS = 8000;
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
-const REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/(\*|[A-Za-z0-9._-]{1,100})$/;
+/** "." and ".." are no repository names: in a request path they would point somewhere else. */
+const REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/(\*|(?!\.{1,2}$)[A-Za-z0-9._-]{1,100})$/;
 const WORKFLOW = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.ya?ml$/;
 const BRANCH = /^(?!.*(?:\.\.|\/\/|@\{))[A-Za-z0-9_][A-Za-z0-9._\/+#@-]{0,200}$/;
 const AUTHOR = /^(?:\*|[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?)$/;

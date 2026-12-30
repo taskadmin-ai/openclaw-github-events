@@ -19,7 +19,7 @@ For every piece of work the plugin posts a tagged message in your channel, then 
 > 🔄 **[docs-refresh]** main updated in acme/api
 > ⏸️ **[code-reviews]** Paused on acme/api#42
 
-Slack and Discord are supported.
+Slack and Discord are supported. Slack has not run live yet, see [Known limits](#known-limits).
 
 ## Two files, two owners
 
@@ -60,11 +60,19 @@ rules:
 
 A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed.
 
-Check a file before merging it:
+Check a file before merging it. The names after the file are the owners or repositories the host allows:
 
     node bin/check-rules.js path/to/github.yml acme
 
-There is also a [JSON schema](schema/github-events.schema.json) for editors.
+Without a clone of this repository, for example in the CI of the repository that holds the rules, run the checker from a version tag:
+
+    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.0 path/to/github.yml acme
+
+There is also a [JSON schema](schema/github-events.schema.json). Editors that use the YAML language server load it from a first line like this:
+
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.0/schema/github-events.schema.json
+
+The schema catches most mistakes while you type. The checker is the same code the plugin runs, so it has the last word.
 
 ### When a change takes effect
 
@@ -72,13 +80,15 @@ The plugin reads the file on every pass, about every five seconds. A change appl
 
 By default the file is used only when Git tracks it and it has no uncommitted changes. If it cannot be used, the last good version stays active, also after a restart, and the channel is told.
 
+That check catches a half-finished edit. It does not prove that a change was reviewed: a commit made on the host and never pushed passes too. What rules can reach is set by the host config, not by this check.
+
 ### What each event does exactly
 
 **`review_requested`** The agent submits a formal review. A new request on the same pull request is the next round, in the same thread. The first rule that covers the repository takes the request. Requests to a team are ignored unless the host allows them.
 
 **`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored.
 
-**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. Drafts count too. Pull requests from forks are ignored.
+**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Drafts count too. Pull requests from forks are ignored.
 
 **`branch_updated`** Hands over a link that compares the old and new commit. Several updates during one run become one follow-up. The agent's own pushes count, so do not point this at a branch the agent pushes to by itself.
 
@@ -198,8 +208,11 @@ The limits in the table above are host settings too.
 - A review requested again within one poll of the last review counts as the same round.
 - A run that fails and is rerun successfully before the next poll is not seen.
 - A workflow stopped by its time limit counts as cancelled, not failed.
-- At most 100 open review requests, and the 100 most recently updated open pull requests per repository, are looked at.
-- State is kept in `<state dir>/github-events/state.json`, 30 days per item. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute.
+- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more.
+- For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.
+- A repository that was renamed or moved is not followed to its new name. The channel is told, and the rule needs the new name.
+- Slack has not run on a live Gateway yet. Its messages were checked against the Slack plugin's own formatter. Discord has run live with all four events.
+- State is kept in `<state dir>/github-events/state.json`. An item is forgotten 30 days after its last run or after GitHub last showed it, whichever is later. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute.
 
 ## Development
 

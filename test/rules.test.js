@@ -37,6 +37,8 @@ test("workflow and branch rules take exact names only", () => {
   refused("event: branch_updated\nrepos: [acme/web]\nbranches: ['*']\ninstructions: x", /branches/);
   refused("event: branch_updated\nrepos: [acme/web]\nbranches: ['release/*']\ninstructions: x", /branches/);
   refused("event: workflow_failed\nrepos: [acme/web]\nworkflows: [../../secrets.yml]\nbranches: [main]\ninstructions: x", /workflows/);
+  for (const name of ["..", "."]) refused(review("", `[acme/${name}]`), /repos/);
+  assert.equal(one(review("", "[acme/.github, acme/a..b]")).rules.length, 1, "dots inside a name are fine");
   refused("event: workflow_failed\nrepos: [acme/web]\nworkflows: [ci.yml]\ninstructions: x", /branches/);
 });
 

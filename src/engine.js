@@ -7,7 +7,8 @@ import {
 } from "./sources.js";
 
 const MINUTE = 60_000;
-const KEEP_MS = 30 * 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const KEEP_MS = 30 * 24 * HOUR;
 /** GitHub trouble shorter than this is not announced. */
 const OUTAGE_NOTICE_MS = 10 * MINUTE;
 /** A run that still works after this many job timeouts is given up on. */
@@ -42,7 +43,7 @@ export function emptyState() {
  */
 export function createEngine(deps) {
   const { settings, github, logger, now = Date.now } = deps;
-  const readChecks = createCheckReader(github);
+  const readChecks = createCheckReader(github, now);
   /** @type {any} */ let state;
   /** @type {Map<string, import("./sources.js").Candidate>} */
   const queue = new Map();
@@ -51,9 +52,12 @@ export function createEngine(deps) {
   const failing = new Map();
   /** Work that could not start is left alone until then. */
   const holdUntil = new Map();
+  /** Why it could not start, by the same key. Gone as soon as the work starts or is no longer waiting. */
+  const startProblems = new Map();
+  /** The pull requests that failed in the last good poll, by rule and repository. */
+  const failingNow = new Map();
   let reviewList;
   let lastHealth = "";
-  let startProblem = "";
 
   const save = () => deps.store.save(state);
 
@@ -139,7 +143,9 @@ export function createEngine(deps) {
       failing.set(kind, {
         since: failing.get(kind)?.since ?? now(), rule, until: limited ? err.until : 0,
         reason: limited ? "rate limit" : !(err instanceof GitHubError) || !err.status ? "no answer"
-          : err.needs ? `the token has no permission for ${err.needs}` : `HTTP ${err.status}`,
+          : err.needs ? `the token has no permission for ${err.needs}`
+          : err.status >= 300 && err.status < 400 ? "a repository was renamed or moved, so its rule needs the new name"
+          : `HTTP ${err.status}`,
       });
       logger.warn(`github-events: poll failed (${kind}), nothing changed: ${err?.message ?? err}`);
       return { error: err };
@@ -174,6 +180,12 @@ export function createEngine(deps) {
 
   function queueCandidate(candidate) {
     queue.set(candidate.key, candidate);
+  }
+
+  /** GitHub still shows this piece of work, so its rounds and limits are kept. Stamped hourly at most. */
+  function touch(key) {
+    const item = state.items[key];
+    if (item && now() - (item.seenAt ?? 0) >= HOUR) item.seenAt = now();
   }
 
   async function pollWorkflowRule(rule) {
@@ -249,6 +261,7 @@ export function createEngine(deps) {
         pollFailingPullRequests(github, readChecks, rule, repo, { now: now(), waiting: state.waiting }));
       if (error) continue;
       const seen = new Set(failing.map((c) => c.key));
+      failingNow.set(id, seen);
       for (const key of queue.keys()) if (key.startsWith(`${id}#`) && !seen.has(key)) queue.delete(key);
       queueFailing(rule, failing, watchFor(failingPrWatchId(rule, repo)));
     }
@@ -258,6 +271,7 @@ export function createEngine(deps) {
     // Pull requests that already failed when the rule went live are left alone until they change.
     if (fresh) watch.baseline = Object.fromEntries(failing.map((c) => [c.key, c.revision]));
     for (const c of failing) {
+      touch(c.key);
       if (watch.baseline?.[c.key] === c.revision) continue;
       const item = state.items[c.key];
       if (item?.status === "active" || item?.status === "retry") continue;
@@ -283,9 +297,24 @@ export function createEngine(deps) {
       nextPoll.review = t + settings.reviewPollSeconds * 1000;
       const { value } = await attempt("review_requested", reviewRules[0], () => pollReviewRequests(github, reviewRules, settings));
       if (value) {
-        reviewList = new Map(value.map((c) => [c.key, c]));
+        reviewList = new Map(value.candidates.map((c) => [c.key, c]));
         for (const key of queue.keys()) if (key.startsWith("review_requested:")) queue.delete(key);
-        for (const c of value) if (!["active", "stuck"].includes(state.items[c.key]?.status)) queueCandidate(c);
+        for (const c of value.candidates) {
+          touch(c.key);
+          if (!["active", "stuck"].includes(state.items[c.key]?.status)) queueCandidate(c);
+        }
+        if (value.left > 0) {
+          announce("reviews:more", {
+            reportTo: reviewRules[0].reportTo,
+            text: pauseMessage({
+              title: "Too many open review requests",
+              reason: `GitHub lists ${times(value.read + value.left, "open review request")} for my account. I look at the ${value.read} that have gone longest without an update.`,
+              next: "The others wait until some of these are reviewed or withdrawn.",
+            }),
+          });
+        } else {
+          resolve("reviews:more");
+        }
       }
     }
     if (t >= nextPoll.other) {
@@ -313,6 +342,7 @@ export function createEngine(deps) {
     for (const id of Object.keys(state.watches)) if (!ids.has(id)) delete state.watches[id];
     resolve("missing:", new Set([...ids].map((id) => `missing:${id}`)));
     failing.clear();
+    failingNow.clear();
     queue.clear();
     nextPoll.review = 0;
     nextPoll.other = 0;
@@ -570,11 +600,26 @@ export function createEngine(deps) {
       }
       const waiting = queue.get(item.key);
       if (item.event === "review_requested" && !waiting && !reviewList?.has(item.key)) continue;
+      const failsNow = failingNow.get(`pr_checks_failed:${item.rule}:${item.repo}`);
+      if (item.event === "pr_checks_failed" && failsNow && !failsNow.has(item.key)) {
+        // Closed, green or checking a new commit: nothing is left to retry. The commit is not
+        // marked as handled, so if it shows up as failed again, that is a new run.
+        await finish(item);
+        delete item.handled;
+        continue;
+      }
       queue.set(item.key, {
         ...(waiting ?? {}), key: item.key, event: item.event, rule, repo: item.repo, revision: item.revision, url: item.url,
         label: item.label, number: item.number, covers: item.covers, links: item.links ?? [item.url],
         title: waiting?.title, author: waiting?.author, workflow: item.workflow, branch: item.branch,
       });
+    }
+    // A hold on work that no longer waits is over, and so is its problem.
+    for (const key of holdUntil.keys()) {
+      if (!queue.has(key)) {
+        holdUntil.delete(key);
+        startProblems.delete(key);
+      }
     }
     const order = [...queue.values()].sort((a, b) => rank(a) - rank(b));
     for (const candidate of order) {
@@ -588,11 +633,12 @@ export function createEngine(deps) {
       } catch (err) {
         // GitHub or the chat channel failed before anything started. Try again next time.
         holdUntil.set(candidate.key, now() + MINUTE);
-        startProblem = `${candidate.rule.name}: ${err?.message ?? err}`;
+        startProblems.set(candidate.key, `${candidate.rule.name}: ${err?.message ?? err}`);
         logger.warn(`github-events: ${candidate.label} has to wait: ${err?.message ?? err}`);
         continue;
       }
-      if (holdUntil.delete(candidate.key)) startProblem = "";
+      holdUntil.delete(candidate.key);
+      startProblems.delete(candidate.key);
     }
   }
 
@@ -625,10 +671,12 @@ export function createEngine(deps) {
 
   function prune() {
     for (const [key, item] of Object.entries(state.items)) {
-      if (item.status === "done" && now() - (item.doneAt ?? 0) > KEEP_MS) delete state.items[key];
+      // Counted from the last run or the last time GitHub showed it, whichever is later. A pull
+      // request that stays open at its limit keeps that limit.
+      if (item.status === "done" && now() - Math.max(item.doneAt ?? 0, item.seenAt ?? 0) > KEEP_MS) delete state.items[key];
     }
     for (const [id, n] of Object.entries(state.notices)) {
-      const lasting = /^(rule|rules|github|missing|daily|public):/.test(id);
+      const lasting = /^(rule|rules|github|missing|daily|public|reviews):/.test(id);
       if (!lasting && n.sent && n.commented && now() - n.seenAt > KEEP_MS) delete state.notices[id];
     }
   }
@@ -654,7 +702,7 @@ export function createEngine(deps) {
         ...(loaded.unreadable ? [`rules file: ${loaded.unreadable}`] : []),
         ...Object.keys(state.notices).filter((id) => /^(github|start):/.test(id)),
         ...Object.values(state.items).filter((i) => i.status === "stuck").map((i) => `stuck: ${i.label}`),
-        ...(startProblem ? [startProblem] : []), ...undelivered,
+        ...new Set(startProblems.values()), ...undelivered,
       ].join("; ");
       if (problems && problems !== lastHealth) deps.health.failure(new Error(`github-events: ${problems.slice(0, 500)}`));
       else if (!problems) deps.health.ok();

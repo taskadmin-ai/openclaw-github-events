@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/main/schema/github-events.schema.json",
   "title": "GitHub Events rules",
   "type": "object",
   "additionalProperties": false,
@@ -34,7 +35,7 @@
       "minItems": 1,
       "items": {
         "type": "string",
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\\.{1,2}$)[A-Za-z0-9._-]{1,100}$"
       }
     },
     "rule": {
@@ -64,7 +65,7 @@
           "minItems": 1,
           "items": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(\\*|[A-Za-z0-9._-]{1,100})$"
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(\\*|(?!\\.{1,2}$)[A-Za-z0-9._-]{1,100})$"
           }
         },
         "instructions": {

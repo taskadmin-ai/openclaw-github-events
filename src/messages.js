@@ -80,7 +80,7 @@ export function handoff(c, { round, attempt, thread, settings }) {
       "Submit a formal review: `gh pr review`, or the pull request reviews API when it has line comments. A plain comment does not clear the request.",
     );
     if (round >= settings.maxReviewRounds) {
-      lines.push(`This is the last automatic round (limit ${settings.maxReviewRounds}). Approve if nothing blocking remains. Otherwise submit a comment review that says a person needs to take over and lists what is still open.`);
+      lines.push(`This is the last automatic round (limit ${settings.maxReviewRounds}). The rule's instructions decide the verdict. If anything blocking is still open, say in your review that a person needs to take over, and list what is open.`);
     } else if (settings.stalledReviewRound > 0 && round >= settings.stalledReviewRound) {
       lines.push("If the blocking findings from your last review are still open, do not request the same changes again: submit a comment review that says a person needs to decide, and why.");
     }
