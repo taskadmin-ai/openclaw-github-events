@@ -27,8 +27,12 @@ export function createStateStore(file) {
       try {
         const text = await readFile(file, "utf8");
         const value = JSON.parse(text);
+        // A file of another version, or one that is no state at all, is not an empty one:
+        // taking it for empty would overwrite it on the next save.
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("it does not hold a state");
+        if (value.version !== 1) throw new Error(`it is of version ${JSON.stringify(value.version)}, and this plugin reads version 1`);
         last = text;
-        return value && typeof value === "object" && value.version === 1 ? value : {};
+        return value;
       } catch (err) {
         if (err instanceof Error && /** @type {NodeJS.ErrnoException} */ (err).code === "ENOENT") return {};
         // Starting over would repeat work and messages, so a damaged file stops the plugin.

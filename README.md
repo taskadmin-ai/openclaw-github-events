@@ -94,7 +94,7 @@ That check catches a half-finished edit. It does not prove that a change was rev
 
 The agent is told which round it is, so the instructions can use that. The example file tells it to hand over from round 4 on when its findings do not move, instead of asking for the same changes again.
 
-**`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored.
+**`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored. Runs started by anything else count, also by a comment or a new issue, so do not watch a workflow that people without write access can start.
 
 **`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Two rules cannot cover the same author in the same repository: the second one is refused, so that the count cannot be doubled. `"*"` covers everyone, and there is no "everyone except". When two rules share a repository, list the authors by name in both. Drafts count too. Pull requests from forks are ignored.
 
@@ -200,7 +200,7 @@ When GitHub refuses a call because of a missing permission, the plugin names tha
 | `allowedRepos` | required | Owners (`acme`) or repositories (`acme/web`) that rules may use. |
 | `includeInternalRepos` | `false` | Also allow GitHub Enterprise internal repositories. Review requests then take a second search, because GitHub's search treats internal repositories as a visibility of their own. |
 | `requireCommittedRules` | `true` | Use the rules file only when it is committed. |
-| `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. |
+| `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. When it is set and its variable or secret does not resolve, the plugin stops: it does not fall back to the environment's token. |
 | `agentId` | `main` | The agent that does the work. |
 | `model` | the agent's own | An alias or `provider/model`. Also needs `subagent: { allowModelOverride: true }` beside `config`. |
 | `reviewPollSeconds` | 30 | How often to look for review requests. Each look is one of GitHub's 30 searches a minute, or two with `includeInternalRepos`. |
@@ -210,6 +210,8 @@ When GitHub refuses a call because of a missing permission, the plugin names tha
 | `includeTeamRequests` | `false` | Also pick up review requests made to the agent's teams. |
 
 The limits in the table above are host settings too.
+
+A setting that is given but cannot be used is never replaced by its default without a word: a number below its minimum, text where a switch belongs, an `allowedRepos` entry that is neither an owner nor a repository, or a variable that did not resolve. The plugin then does not start, and `openclaw health` and the log say which setting it is.
 
 ## Known limits
 
@@ -222,7 +224,7 @@ The limits in the table above are host settings too.
 - For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.
 - A repository that was renamed or moved is not followed to its new name. The channel is told, and the rule needs the new name.
 - Messages go to Slack and Discord channels only. Other chat platforms, and direct messages, are not supported.
-- State is kept in `<state dir>/github-events/state.json`. An item is forgotten 30 days after its last run or after GitHub last showed it, whichever is later. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute.
+- State is kept in `<state dir>/github-events/state.json`. An item is forgotten 30 days after its last run or after GitHub last showed it, whichever is later. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute. A state file of another version, or one whose content this plugin could not have written, stops the plugin instead of being overwritten.
 
 ## Development
 

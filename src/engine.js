@@ -85,6 +85,49 @@ const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 /** @param {EventName} event */
 const isCi = (event) => event === "workflow_failed" || event === "pr_checks_failed";
 
+const SAVED_REPO = /^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
+const SAVED_EVENTS = new Set(Object.keys(PRIORITY));
+
+/**
+ * Stops on a state file whose content could not have been written by this plugin. What is
+ * saved is used later to build request paths, chat targets and the agent's task, so a value
+ * of the wrong kind there must not be acted on. Throws with the place of the first problem.
+ *
+ * @param {any} state @returns {asserts state is State}
+ */
+export function assertState(state) {
+  /** @param {boolean} ok @param {string} where */
+  const need = (ok, where) => {
+    if (!ok) throw new Error(`the saved state cannot be used: ${where} is not what this plugin writes. Repair or remove the state file`);
+  };
+  /** @param {unknown} v */
+  const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  /** @param {unknown} v */
+  const optionalCount = (v) => v === undefined || (Number.isSafeInteger(v) && /** @type {number} */ (v) >= 0);
+  /** @param {any} to */
+  const isReportTo = (to) => isMap(to) && ["slack", "discord"].includes(to.channel) && /^[A-Za-z0-9]{1,40}$/.test(String(to.id));
+  for (const part of ["watches", "items", "waiting", "notices"]) need(isMap(state[part]), part);
+  need(isMap(state.days) && isMap(state.days.runs), "days");
+  for (const [key, item] of Object.entries(state.items)) {
+    const at = `the item ${JSON.stringify(key).slice(0, 80)}`;
+    need(isMap(item) && item.key === key && SAVED_EVENTS.has(item.event), at);
+    need(typeof item.repo === "string" && SAVED_REPO.test(item.repo) && key.includes(item.repo), `the repository of ${at}`);
+    // The link is as GitHub writes it, with the capital letters of the real name. The saved repository is in lower case.
+    need(item.url === undefined || (typeof item.url === "string" && item.url.toLowerCase().startsWith(`https://github.com/${item.repo}/`) && !/[\s<>|]/.test(item.url)), `the link of ${at}`);
+    need(optionalCount(item.number) && optionalCount(item.reactionId) && optionalCount(item.round) && optionalCount(item.attempt), `a number of ${at}`);
+    need(item.links === undefined || (Array.isArray(item.links) && item.links.every((/** @type {unknown} */ l) => typeof l === "string" && !/[\s<>|]/.test(l))), `the links of ${at}`);
+    need(item.reportTo === undefined || isReportTo(item.reportTo), `the channel of ${at}`);
+    need(item.thread === undefined || (isMap(item.thread) && ["slack", "discord"].includes(item.thread.channel) && /^[\w.:-]{1,80}$/.test(String(item.thread.messageId)) && /^channel:[A-Za-z0-9]{1,40}$/.test(String(item.thread.target))), `the thread of ${at}`);
+  }
+  for (const [id, notice] of Object.entries(state.notices)) {
+    const at = `the notice ${JSON.stringify(id).slice(0, 80)}`;
+    need(isMap(notice) && typeof notice.text === "string", at);
+    need(notice.reportTo === undefined || isReportTo(notice.reportTo), `the channel of ${at}`);
+    const c = notice.comment;
+    need(c === undefined || (isMap(c) && typeof c.repo === "string" && SAVED_REPO.test(c.repo) && Number.isSafeInteger(c.number) && typeof c.body === "string" && typeof c.marker === "string"), `the comment of ${at}`);
+  }
+}
+
 /** @returns {State} */
 export function emptyState() {
   return { version: 1, lastPollAt: 0, watches: {}, items: {}, waiting: {}, notices: {}, days: { date: "", runs: {} } };
@@ -615,6 +658,11 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
+      if (item.outcome === undefined && !item.runId && now() - (item.startedAt ?? now()) >= settings.jobTimeoutSeconds * 1000) {
+        // The host started it without naming it, so nobody can ask how it went. It ends by time.
+        item.outcome = "error";
+        item.endedAt = now();
+      }
       if (item.outcome === undefined && item.runId && item.sessionKey) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
         const age = now() - (item.startedAt ?? now());
@@ -965,7 +1013,11 @@ export function createEngine(deps) {
   return {
     /** One pass. Never throws for GitHub, chat or agent trouble. */
     async tick() {
-      state ??= { ...emptyState(), ...(await deps.store.load()) };
+      if (state === undefined) {
+        const loaded = { ...emptyState(), ...(await deps.store.load()) };
+        assertState(loaded);
+        state = loaded;
+      }
       const loaded = await deps.rulesStore.refresh();
       reportRules(loaded);
       if (loaded.changed) pruneWatches(loaded.rules);

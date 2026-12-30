@@ -99,6 +99,12 @@ test("the state file: missing is a fresh start, damaged stops", async () => {
   assert.deepEqual(await createStateStore(path).load(), { version: 1, items: {} });
   await writeFile(path, "{");
   await assert.rejects(createStateStore(path).load(), /state file cannot be used/);
+  // Another version, or no state at all, is not an empty state: it would be overwritten.
+  for (const [content, why] of [['{"version":2,"items":{"a":{"round":9}}}', /version 2/], ["[]", /does not hold a state/], ["null", /does not hold a state/], ['"text"', /does not hold a state/]]) {
+    await writeFile(path, content);
+    await assert.rejects(createStateStore(path).load(), why, content);
+    assert.equal(await readFile(path, "utf8"), content, "and it is left as it was");
+  }
 });
 
 test("sending returns the message ID, and anything else is an error", async () => {
@@ -162,10 +168,33 @@ test("a number takes the word in the form that fits it", () => {
   assert.deepEqual([plural(1, "rule"), plural(4, "rule"), count(2, "branch", "branches")], ["rule", "rules", "2 branches"]);
 });
 
+test("a setting that is given but cannot be used is a problem, never a silent default", () => {
+  const problems = (raw) => resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", ...raw }, { GH_TOKEN: "env" }).problems.join(" | ");
+  assert.equal(problems({}), "");
+  // A variable or secret that did not resolve must not quietly become the environment's token or the main agent.
+  const unresolved = resolveSettings({ githubToken: "${NARROW_TOKEN}", agentId: "${REVIEW_AGENT}" }, { GH_TOKEN: "env" });
+  assert.equal(unresolved.githubToken, undefined, "not the token from the environment");
+  assert.match(unresolved.problems.join(" | "), /githubToken is set but has no usable value.*agentId is set but has no usable value/);
+  assert.match(problems({ githubToken: { source: "file", id: "x" } }), /githubToken is set/);
+  assert.match(problems({ githubToken: "" }), /githubToken is set/);
+  for (const [key, value] of [["maxInFlight", 0], ["maxReviewRounds", -3], ["maxFixAttempts", 2.5], ["pollSeconds", 5], ["reviewPollSeconds", 1], ["jobTimeoutSeconds", "600"], ["maxAttempts", "three"], ["maxRunsPerRulePerDay", 0]]) {
+    assert.match(problems({ [key]: value }), new RegExp(`${key} must be a whole number of at least`), `${key}: ${JSON.stringify(value)}`);
+  }
+  for (const [key, value] of [["includeInternalRepos", "true"], ["requireCommittedRules", "false"], ["reactOnPickup", 0], ["includeTeamRequests", 1]]) {
+    assert.match(problems({ [key]: value }), new RegExp(`${key} must be true or false`), key);
+  }
+  for (const entry of ["acme/", "acme/web/", "https://github.com/acme", "*", "acme/..", 42]) {
+    assert.match(problems({ allowedRepos: ["acme", entry] }), /allowedRepos must be a list of owners/, String(entry));
+  }
+  assert.match(problems({ allowedRepos: "acme" }), /allowedRepos must be a list/);
+  assert.deepEqual(resolveSettings({ allowedRepos: [" Acme ", "acme/Web", "acme/*"] }, {}).allowedRepos, ["acme", "acme/web", "acme/*"]);
+});
+
 test("settings: safe defaults, and a model that does not resolve is an error", () => {
-  const s = resolveSettings({ maxInFlight: 0, pollSeconds: 1, githubToken: "${GH}" }, { GH_TOKEN: "env" });
-  assert.deepEqual([s.maxInFlight, s.pollSeconds, s.githubToken, s.requireCommittedRules, s.includeInternalRepos], [1, 60, "env", true, false]);
+  const s = resolveSettings({}, { GH_TOKEN: "env" });
+  assert.deepEqual([s.maxInFlight, s.pollSeconds, s.reviewPollSeconds, s.githubToken, s.requireCommittedRules, s.includeInternalRepos, s.reactOnPickup, s.agentId], [1, 60, 30, "env", true, false, true, "main"]);
   assert.deepEqual([s.maxRunsPerDay("review_requested"), s.maxRunsPerDay("workflow_failed")], [100, 25]);
+  assert.equal(resolveSettings({ githubToken: "from-config" }, { GH_TOKEN: "env" }).githubToken, "from-config");
   const config = { agents: { defaults: { models: { "p/m": { alias: "Fast" } } } } };
   assert.deepEqual(resolveModel("fast", config, "main").ref, { provider: "p", model: "m" });
   assert.match(resolveModel("slow", config, "main").error, /neither/);

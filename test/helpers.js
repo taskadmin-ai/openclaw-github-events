@@ -42,6 +42,8 @@ export function fakeGitHub() {
     missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
     pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false, commentStatus: 0, reactionStatus: 0, message: undefined, pullStatus: 0,
   };
+  /** The repository of a pull request the way the API addresses it. Its link keeps the capital letters. */
+  const nameOf = (p) => (p.repo ?? "acme/web").toLowerCase();
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
     user: { login: p.author ?? "octocat", type: p.bot ? "Bot" : "User" },
@@ -69,12 +71,12 @@ export function fakeGitHub() {
       const scoped = repos.length + owners.length > 0;
       if (scoped && !repos.some((r) => known.includes(r)) && !owners.some((o) => known.some((r) => r.startsWith(`${o}/`)))) return reply({ message: "Validation Failed" }, 422);
       const inScope = (/** @type {string} */ r) => !scoped || repos.includes(r) || owners.includes(r.slice(0, r.indexOf("/")));
-      const found = gh.reviews.filter((p) => (gh.visibility[p.repo ?? "acme/web"] === "internal") === internal && inScope(p.repo ?? "acme/web"));
+      const found = gh.reviews.filter((p) => (gh.visibility[nameOf(p)] === "internal") === internal && inScope(nameOf(p)));
       const total = oneRepo ? found.length : gh.reviewTotal ?? found.length;
       return reply({ total_count: total, incomplete_results: false, items: found.slice(0, gh.pageSize).map(pr) });
     }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\?/.exec(path))) {
-      return reply(gh.failing.filter((p) => (p.repo ?? "acme/web") === m[1]).map((p) => ({
+      return reply(gh.failing.filter((p) => nameOf(p) === m[1]).map((p) => ({
         ...pr(p), head: { sha: p.sha, repo: { full_name: p.fork ? "stranger/web" : m[1] } },
       })));
     }
@@ -108,7 +110,7 @@ export function fakeGitHub() {
       if (gh.pullDown) return reply({}, 502);
       if (gh.pullStatus) return reply({}, gh.pullStatus);
       // `viaTeam` marks a request that reaches the account through one of its teams.
-      const request = gh.reviews.find((p) => (p.repo ?? "acme/web") === m[1] && String(p.n) === m[2]);
+      const request = gh.reviews.find((p) => nameOf(p) === m[1] && String(p.n) === m[2]);
       return reply({
         state: gh.prState,
         requested_reviewers: request && !request.viaTeam ? [{ login: "Octobot" }] : [],
@@ -160,6 +162,7 @@ export function harness(source, config = {}, deps = {}) {
       startRun: async (r) => {
         if (h.startDown) throw new Error("refused");
         h.started.push(r);
+        if (h.startRunWithoutId) return {}; // a host that starts the run and does not say which one it is
         const runId = `run${h.started.length}`;
         h.runs[runId] = "running";
         return { runId };

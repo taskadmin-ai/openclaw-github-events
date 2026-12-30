@@ -30,7 +30,8 @@ export default definePluginEntry({
         const raw = ctx.config?.plugins?.entries?.[PLUGIN_ID]?.config ?? api.pluginConfig ?? {};
         const settings = resolveSettings(raw, process.env);
         const model = resolveModel(settings.model, ctx.config, settings.agentId);
-        const problem = !settings.githubToken ? "no GitHub token. Provide GH_TOKEN in the Gateway environment"
+        const problem = settings.problems.length > 0 ? settings.problems.join("; ")
+          : !settings.githubToken ? "no GitHub token. Provide GH_TOKEN in the Gateway environment"
           : !settings.rulesFile?.startsWith("/") ? "rulesFile must be the absolute path of the rules file"
           : settings.allowedRepos.length === 0 ? "allowedRepos is empty, so no rule can be used"
           : model.error ? `model ${model.error}`

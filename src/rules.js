@@ -130,6 +130,11 @@ function parseRule(raw, fallback, allowedRepos) {
     lists[field] = parsed.list;
   }
 
+  // These apps open pull requests under a name that ends in "[bot]". Without it the rule
+  // would load and never match anything.
+  const app = lists.authors.find((author) => ["dependabot", "renovate", "github-actions"].includes(author.toLowerCase()));
+  if (app) return { error: `\`authors\` has ${app}, which opens no pull requests. The account is called ${app.toLowerCase()}[bot]` };
+
   if (typeof raw.instructions !== "string" || raw.instructions.trim() === "") return { error: "`instructions` is missing" };
   if (raw.instructions.length > MAX_INSTRUCTIONS) return { error: `\`instructions\` is longer than ${MAX_INSTRUCTIONS} characters. Move the detail to a skill` };
 
