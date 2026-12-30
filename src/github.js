@@ -26,9 +26,16 @@ export class GitHubError extends Error {
   }
 }
 
-/** @param {Response} res */
-function missingPermission(res) {
-  if (res.status !== 403) return undefined;
+/**
+ * The permission a refused call would have needed. GitHub sends the header that names it on
+ * every answer to a fine-grained token, also on a 200, so the header alone says nothing: it
+ * lists what the call accepts, not what is missing. Only the message tells a missing
+ * permission from a lock, a passing limit or a sign-on rule, which answer 403 as well.
+ *
+ * @param {Response} res @param {string} message the `message` of GitHub's answer
+ */
+function missingPermission(res, message) {
+  if (res.status !== 403 || !message.startsWith("Resource not accessible")) return undefined;
   const m = /^([a-z_]{2,40})=(read|write)/.exec(res.headers.get("x-accepted-github-permissions") ?? "");
   if (!m) return undefined;
   const [, name = "", access = ""] = m;
@@ -93,7 +100,11 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
     if (res.status === 304 && known) return known.body;
     // Never followed. The engine says that the rule needs the new name.
     if (res.status >= 300 && res.status < 400) throw new GitHubError(`GitHub answered with a redirect (HTTP ${res.status})`, res.status);
-    if (!res.ok) throw new GitHubError(`GitHub returned HTTP ${res.status}`, res.status, missingPermission(res));
+    if (!res.ok) {
+      /** @type {any} */ const answer = await res.json().catch(() => undefined);
+      const message = typeof answer?.message === "string" ? answer.message : "";
+      throw new GitHubError(`GitHub returned HTTP ${res.status}`, res.status, missingPermission(res, message));
+    }
     if (res.status === 204) return undefined;
     const json = await res.json();
     const etag = res.headers.get("etag");

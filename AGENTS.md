@@ -56,6 +56,10 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - A path is not a file until the open file says so. Open without waiting, check the handle, then read: a pipe hangs a plain read, and a device never ends.
 - The YAML parser's check for repeated keys is quadratic. Keep `uniqueKeys` off and use `repeatedKey()`.
 - A YAML value can be a list or a map where text is expected. Check the type before using it as a key or comparing it.
+- OpenClaw's Slack channel converts Markdown and decodes HTML entities on the way, so `&lt;!channel&gt;` in a title became a channel ping. `plain()` breaks every `&`. Test chat text against what the channel sends, not only against the Markdown.
+- A marker in a comment proves nothing about who wrote it. Check the author.
+- GitHub sends `x-accepted-github-permissions` on every answer to a fine-grained token, also on a 200. It lists what the call accepts, not what is missing. A permission is only missing when the message says "Resource not accessible". A 403 can also be a lock, a passing limit or a sign-on rule.
+- Check again before a late write. A notice can wait for a retry while its repository turns public or leaves the allowlist.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.
