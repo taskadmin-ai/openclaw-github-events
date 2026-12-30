@@ -62,6 +62,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - A marker in a comment proves nothing about who wrote it. Check the author.
 - GitHub sends `x-accepted-github-permissions` on every answer to a fine-grained token, also on a 200. It lists what the call accepts, not what is missing. A permission is only missing when the message says "Resource not accessible". A 403 can also be a lock, a passing limit or a sign-on rule.
 - Check again before a late write. A notice can wait for a retry while its repository turns public or leaves the allowlist.
+- GitHub's search returns what is in any of several `repo:` and `user:` qualifiers, and `user:` works for an organization too. A name it cannot find is left out without a word, and a search that names only such ones is refused with a 422. So a search can never tell you that a repository is missing: ask for the repository.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.

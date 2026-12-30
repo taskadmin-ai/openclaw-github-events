@@ -59,10 +59,18 @@ export function fakeGitHub() {
       // `is:internal` finds internal repositories only. `is:private` finds the rest, public ones
       // included: a search that says too much, so that the check before every start is tested too.
       const internal = path.includes(" is:internal ");
-      const repo = / repo:([^ &]+)/.exec(path)?.[1];
-      if (repo && gh.repoSearchDown) return reply({}, 502);
-      const found = gh.reviews.filter((p) => (gh.visibility[p.repo ?? "acme/web"] === "internal") === internal && (!repo || (p.repo ?? "acme/web") === repo));
-      const total = repo ? found.length : gh.reviewTotal ?? found.length;
+      // As GitHub does: what is in any of the named owners and repositories. Ones it cannot
+      // find are left out, and a search that names only such ones is refused.
+      const repos = [...path.matchAll(/ repo:([^ &]+)/g)].map((q) => q[1]);
+      const owners = [...path.matchAll(/ user:([^ &]+)/g)].map((q) => q[1]);
+      const oneRepo = repos.length === 1 && owners.length === 0 ? repos[0] : undefined; // how the engine asks about a single request
+      if (oneRepo && gh.repoSearchDown) return reply({}, 502);
+      const known = Object.keys(gh.visibility);
+      const scoped = repos.length + owners.length > 0;
+      if (scoped && !repos.some((r) => known.includes(r)) && !owners.some((o) => known.some((r) => r.startsWith(`${o}/`)))) return reply({ message: "Validation Failed" }, 422);
+      const inScope = (/** @type {string} */ r) => !scoped || repos.includes(r) || owners.includes(r.slice(0, r.indexOf("/")));
+      const found = gh.reviews.filter((p) => (gh.visibility[p.repo ?? "acme/web"] === "internal") === internal && inScope(p.repo ?? "acme/web"));
+      const total = oneRepo ? found.length : gh.reviewTotal ?? found.length;
       return reply({ total_count: total, incomplete_results: false, items: found.slice(0, gh.pageSize).map(pr) });
     }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\?/.exec(path))) {

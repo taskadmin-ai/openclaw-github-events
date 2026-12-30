@@ -226,6 +226,74 @@ test("public repositories never start anything, internal ones only when the host
   }
 });
 
+test("review requests in repositories that no rule covers cannot crowd out the ones a rule does cover", async () => {
+  const h = harness(file(REVIEWS.replace("acme/*", "acme/web")));
+  // A hundred old requests elsewhere fill the first page of an unfiltered search for good.
+  h.gh.reviews = [...Array.from({ length: 100 }, (_, i) => ({ n: i + 1, repo: "acme/api" })), { n: 500 }];
+  await h.tick(); await h.tick();
+  assert.equal(h.started.length, 1);
+  assert.match(h.started[0].message, /acme\/web\/pull\/500/);
+  assert.equal(h.paused().length, 0, "and nothing says there are too many");
+  const searches = h.gh.calls.filter((c) => c.includes("/search/issues"));
+  assert.ok(searches.every((c) => c.includes(" repo:acme/web")), "every search names what the rules cover");
+});
+
+test("a review rule for a repository that is not there, or is public, says so instead of staying quiet", async () => {
+  for (const kind of ["missing", "public"]) {
+    const h = harness(file(REVIEWS.replace("acme/*", "acme/web, acme/gone")));
+    if (kind === "public") h.gh.visibility["acme/gone"] = "public";
+    h.gh.reviews = [{ n: 1 }];
+    for (let i = 0; i < 15; i += 1) await h.tick(); // well past the time after which GitHub trouble is announced
+    assert.equal(h.started.length, 1, `${kind}: the good repository still works`);
+    assert.equal(h.paused().length, 1, `${kind}: one notice, and no general GitHub problem on top`);
+    assert.match(h.paused()[0], /Nothing to watch\nacme\/gone does not exist, is not private, or I can't see it/);
+    assert.ok(!h.gh.calls.some((c) => c.includes("/search/issues") && c.includes("acme/gone") && h.gh.calls.indexOf(c) > 6), `${kind}: it is left out of the search once that is known`);
+    h.gh.visibility["acme/gone"] = "private";
+    h.gh.reviews = [{ n: 2, repo: "acme/gone" }]; // the first review is in, and the other repository has a request
+    h.end(); for (let i = 0; i < 4; i += 1) await h.tick();
+    assert.ok(h.started.some((r) => r.message.includes("acme/gone/pull/2")), `${kind}: once it is there, its requests arrive`);
+  }
+});
+
+test("a review rule that names only what is not there does not turn into a lasting GitHub problem", async () => {
+  const h = harness(file(REVIEWS.replace("acme/*", "acme/gone")));
+  for (let i = 0; i < 15; i += 1) await h.tick();
+  assert.equal(h.paused().length, 1);
+  assert.match(h.paused()[0], /Nothing to watch/);
+  assert.equal(h.failures.at(-1), "ok");
+});
+
+test("a review whose repository disappears does not hold its slot, and other rules go on", async () => {
+  const h = harness(file(REVIEWS.replace("acme/*", "acme/web"), DOCS.replace("acme/web", "acme/api")));
+  const key = "review_requested:acme/web#1";
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.equal(h.started.length, 1);
+  delete h.gh.visibility["acme/web"]; // deleted, or out of the token's sight: nothing is left to search
+  h.gh.reviews = [];
+  h.gh.heads.main = SHA("b"); h.end();
+  for (let i = 0; i < 4; i += 1) await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "no request can be open where nothing can be searched");
+  assert.equal(h.started.length, 2, "the branch rule gets the slot");
+  assert.match(h.started[1].message, /event branch_updated/);
+});
+
+test("when the search for review requests keeps failing, a finished review frees its slot after a while", async () => {
+  const h = harness(file(REVIEWS, DOCS.replace("acme/web", "other/api")), { allowedRepos: ["acme", "other"], jobTimeoutSeconds: 300 });
+  const key = "review_requested:acme/web#1";
+  h.gh.visibility["other/api"] = "private";
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  for (const repo of ["acme/web", "acme/api"]) delete h.gh.visibility[repo]; // the token loses the whole owner: every search is refused
+  h.gh.reviews = [];
+  h.gh.heads.main = SHA("b"); h.end();
+  await h.tick(); await h.tick();
+  assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["active", 1], "it waits for an answer at first");
+  for (let i = 0; i < 6; i += 1) await h.tick();
+  assert.equal(h.engine.state.items[key].status, "stuck");
+  assert.ok(h.paused().some((t) => /does not tell me whether my review went through/.test(t)), "a person is told");
+  assert.equal(h.started.length, 2, "and the rule for another owner runs");
+  assert.match(h.started[1].message, /event branch_updated/);
+});
+
 test("a request from a repository no rule covers is ignored", async () => {
   const h = harness(file(REVIEWS.replace("acme/*", "acme/api")));
   h.gh.reviews = [{ n: 1 }];
