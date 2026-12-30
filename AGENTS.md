@@ -70,7 +70,6 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Write docs and messages in short, plain sentences.
 - A message that carries a number takes its word from `count()` or `plural()` in `src/messages.js`, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
 
-- A message that carries a number takes its word from `count()` or `plural()` in `src/messages.js`, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
 ## Releasing
 
 Versions follow [Semantic Versioning](https://semver.org). A fix raises the last number, a new feature the middle one. While the version starts with 0, a breaking change also raises the middle one. Breaking means that someone has to change a rules file or a host config, or loses saved state. The `version` in the rules file is the format of that file, not the version of the plugin.
