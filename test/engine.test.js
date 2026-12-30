@@ -109,6 +109,108 @@ test("chat and pull request are retried apart", async () => {
   assert.equal(h.failures.at(-1), "ok");
 });
 
+test("only the plugin's own comment counts as already posted", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+  // Somebody else posts a comment that starts with the marker the plugin is going to use.
+  h.gh.comments.push({ body: "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->\nnothing to see", user: { login: "someone-else" } });
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.gh.reviews = []; h.end(); await h.tick(); await h.tick();
+  const own = h.gh.comments.filter((c) => c.user.login === "Octobot");
+  assert.equal(own.length, 1, "the plugin still posts its own");
+  assert.ok(own[0].body.includes("Automatic reviews have stopped"));
+  await h.tick(); h.boot(); await h.tick();
+  assert.equal(h.gh.comments.filter((c) => c.user.login === "Octobot").length, 1, "and only once");
+});
+
+test("a comment that waited is not written to a repository that became public or left the allowlist", async () => {
+  for (const change of ["public", "not allowed"]) {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.commentsDown = true;
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick(); await h.tick();
+    assert.equal(h.paused().length, 1, "the channel was told");
+    if (change === "public") h.gh.visibility["acme/web"] = "public";
+    else { h.settings.allowedRepos = ["acme/api"]; h.boot(); }
+    h.gh.commentsDown = false;
+    const before = h.gh.calls.length;
+    for (let i = 0; i < 6; i += 1) await h.tick(10 * 60_000);
+    assert.equal(h.gh.comments.length, 0, change);
+    assert.ok(!h.gh.calls.slice(before).some((c) => c.startsWith("POST")), `${change}: nothing is written at all`);
+    assert.equal(h.failures.at(-1), "ok", `${change}: and it is not kept as a failure`);
+    h.settings.allowedRepos = ["acme"];
+  }
+});
+
+test("a comment that the pull request will never take is given up, a refusal that may pass is not", async () => {
+  // What a fine-grained token sees: the header that names the accepted permissions is on every answer.
+  const headers = { "x-accepted-github-permissions": "issues=write; pull_requests=write" };
+  const refused = async (status, message) => {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.commentStatus = status; h.gh.message = message; h.gh.headers = headers;
+    h.gh.reviews = []; h.end();
+    for (let i = 0; i < 4; i += 1) await h.tick();
+    return h;
+  };
+  const gaveUp = (h) => h.logs.some((l) => l.includes("gave up on the pull request comment"));
+
+  const gone = await refused(404, "Not Found");
+  assert.ok(gaveUp(gone), "a pull request that is gone is given up at once");
+  assert.equal(gone.failures.at(-1), "ok");
+
+  // A lock answers 403. So do a passing limit and a sign-on rule, and those end.
+  const locked = await refused(403, "Unable to create comment because issue is locked.");
+  assert.ok(!gaveUp(locked), "not given up on the first day");
+  assert.match(locked.failures.at(-1), /notice not delivered/);
+  for (let i = 0; i < 30; i += 1) await locked.tick(60 * 60 * 1000);
+  assert.ok(gaveUp(locked), "given up after a day");
+  assert.equal(locked.failures.at(-1), "ok", "and no longer a failure");
+  assert.ok(!locked.logs.some((l) => l.includes("no permission")), "and never blamed on a permission");
+
+  const passing = await refused(403, "You have exceeded a secondary rate limit");
+  passing.gh.commentStatus = 0;
+  for (let i = 0; i < 3; i += 1) await passing.tick(60 * 60 * 1000);
+  assert.equal(passing.gh.comments.length, 1, "a refusal that passes does not lose the comment");
+
+  const noRight = await refused(403, "Resource not accessible by personal access token");
+  for (let i = 0; i < 30; i += 1) await noRight.tick(60 * 60 * 1000);
+  assert.ok(!gaveUp(noRight), "a missing permission is never given up: the operator has to fix it");
+  assert.match(noRight.failures.at(-1), /notice not delivered/);
+  assert.ok(noRight.logs.some((l) => l.includes("no permission for issues: write")));
+});
+
+test("one refused lookup does not lose the message that the review limit is reached", async () => {
+  for (const status of [401, 403, 500]) {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.pullStatus = status;
+    h.gh.reviews = []; h.end(); await h.tick(); await h.tick();
+    assert.equal(h.paused().length, 0, `HTTP ${status}: not known yet whether the pull request is open`);
+    h.gh.pullStatus = 0;
+    await h.tick(); await h.tick();
+    assert.equal(h.paused().length, 1, `HTTP ${status}: the limit is announced once GitHub answers`);
+    assert.equal(h.gh.comments.length, 1);
+  }
+  const gone = harness(file(REVIEWS), { maxReviewRounds: 1 });
+  gone.gh.reviews = [{ n: 1 }]; await gone.tick();
+  gone.gh.pullStatus = 404;
+  gone.gh.reviews = []; gone.end(); await gone.tick(); await gone.tick();
+  gone.gh.pullStatus = 0; await gone.tick(); await gone.tick();
+  assert.equal(gone.paused().length, 0, "a pull request that is gone needs no notice");
+});
+
+test("cleaning up after a review does not ask GitHub on every pass when it fails", async () => {
+  for (const [status, most] of [[301, 1], [502, 3]]) {
+    const h = harness(file(REVIEWS));
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reactionStatus = status;
+    h.gh.reviews = []; h.end(); await h.tick();
+    for (let i = 0; i < 24; i += 1) await h.tick(5000); // two minutes of passes
+    const asked = h.gh.calls.filter((c) => c.startsWith("DELETE")).length;
+    assert.ok(asked >= 1 && asked <= most, `HTTP ${status}: asked ${asked} times`);
+  }
+});
+
 test("public repositories never start anything, internal ones only when the host allows it", async () => {
   const h = harness(file(REVIEWS));
   h.gh.visibility["acme/web"] = "public";
@@ -159,6 +261,37 @@ test("a review rule that names only what is not there does not turn into a lasti
   assert.equal(h.paused().length, 1);
   assert.match(h.paused()[0], /Nothing to watch/);
   assert.equal(h.failures.at(-1), "ok");
+});
+
+test("a review whose repository disappears does not hold its slot, and other rules go on", async () => {
+  const h = harness(file(REVIEWS.replace("acme/*", "acme/web"), DOCS.replace("acme/web", "acme/api")));
+  const key = "review_requested:acme/web#1";
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.equal(h.started.length, 1);
+  delete h.gh.visibility["acme/web"]; // deleted, or out of the token's sight: nothing is left to search
+  h.gh.reviews = [];
+  h.gh.heads.main = SHA("b"); h.end();
+  for (let i = 0; i < 4; i += 1) await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "no request can be open where nothing can be searched");
+  assert.equal(h.started.length, 2, "the branch rule gets the slot");
+  assert.match(h.started[1].message, /event branch_updated/);
+});
+
+test("when the search for review requests keeps failing, a finished review frees its slot after a while", async () => {
+  const h = harness(file(REVIEWS, DOCS.replace("acme/web", "other/api")), { allowedRepos: ["acme", "other"], jobTimeoutSeconds: 300 });
+  const key = "review_requested:acme/web#1";
+  h.gh.visibility["other/api"] = "private";
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  for (const repo of ["acme/web", "acme/api"]) delete h.gh.visibility[repo]; // the token loses the whole owner: every search is refused
+  h.gh.reviews = [];
+  h.gh.heads.main = SHA("b"); h.end();
+  await h.tick(); await h.tick();
+  assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["active", 1], "it waits for an answer at first");
+  for (let i = 0; i < 6; i += 1) await h.tick();
+  assert.equal(h.engine.state.items[key].status, "stuck");
+  assert.ok(h.paused().some((t) => /does not tell me whether my review went through/.test(t)), "a person is told");
+  assert.equal(h.started.length, 2, "and the rule for another owner runs");
+  assert.match(h.started[1].message, /event branch_updated/);
 });
 
 test("a request from a repository no rule covers is ignored", async () => {
@@ -695,9 +828,19 @@ test("the last good poll is recorded for monitoring, and stands still during an 
 test("a missing token permission is named", async () => {
   const h = harness(file(NIGHTLY));
   h.gh.status = 403; h.gh.headers = { "x-accepted-github-permissions": "actions=read" };
+  h.gh.message = "Resource not accessible by personal access token";
   for (let i = 0; i < 12; i += 1) await h.tick();
   assert.equal(h.paused().length, 1);
   assert.match(h.paused()[0], /the token has no permission for actions: read/);
+
+  // GitHub sends that header on every answer to a fine-grained token. A refusal for another
+  // reason must not be blamed on a permission the token has.
+  const other = harness(file(NIGHTLY));
+  other.gh.status = 403; other.gh.headers = { "x-accepted-github-permissions": "actions=read" };
+  other.gh.message = "You have exceeded a secondary rate limit";
+  for (let i = 0; i < 12; i += 1) await other.tick();
+  assert.match(other.paused()[0], /HTTP 403/);
+  assert.doesNotMatch(other.paused()[0], /no permission/);
 });
 
 test("a renamed or moved repository is named as such, and its redirect is not followed", async () => {

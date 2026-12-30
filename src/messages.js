@@ -26,6 +26,9 @@ export function plain(value, max = 120) {
   if (chars.length > max) text = `${chars.slice(0, max - 1).join("").trimEnd()}…`;
   return text
     .replace(/</g, "‹").replace(/>/g, "›")
+    // Slack's formatter turns `&lt;!channel&gt;` and `&#60;` back into live syntax, so an
+    // entity has to stop being one. Discord shows the text as it is.
+    .replace(/&/g, "&\u200b")
     .replace(/[\\*_~|`[\]]/g, "\\$&")
     .replace(/@/g, "@\u200b")
     .replace(/:\/\//g, ":\u200b//")
