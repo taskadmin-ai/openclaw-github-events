@@ -59,10 +59,10 @@ rules:
 | `workflows` | `workflow_failed` | File names in `.github/workflows`, for example `nightly.yml`. Not display names. |
 | `branches` | `workflow_failed`, `branch_updated` | Exact branch names. |
 | `authors` | `pr_checks_failed` | Whose pull requests: logins such as `octocat` or `dependabot[bot]`, or `"*"` for everyone. |
-| `icon` | optional | One emoji or `:shortcode:`. Each event has a default. ⏸️ is reserved. |
+| `icon` | optional | One emoji or a shortcode in quotes, `":rocket:"`. Each event has a default. ⏸️ is reserved. |
 | `report_to` | optional | Another channel for this rule. `slack:channel:<id>` or `discord:channel:<id>`. |
 
-A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed.
+A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed. A refused rule is announced in the channel at the top of the file. The file itself can be up to 512 KiB.
 
 Check a file before merging it. The names after the file are the owners or repositories the host allows:
 
@@ -84,7 +84,7 @@ The schema catches most mistakes while you type. The checker is the same code th
 
 The plugin reads the file on every pass, about every five seconds. A change applies to new work right away, with no reload. Work in progress finishes on the instructions it started with.
 
-By default the file is used only when Git tracks it and it has no uncommitted changes. If it cannot be used, the last good version stays active, also after a restart, and the channel is told.
+By default the file is used only when its content is exactly what the last commit in its checkout holds. If it cannot be used, the last good version stays active, also after a restart, and the channel is told.
 
 That check catches a half-finished edit. It does not prove that a change was reviewed: a commit made on the host and never pushed passes too. What rules can reach is set by the host config, not by this check.
 
@@ -96,7 +96,7 @@ The agent is told which round it is, so the instructions can use that. The examp
 
 **`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored.
 
-**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Drafts count too. Pull requests from forks are ignored.
+**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Two rules cannot cover the same author in the same repository: the second one is refused, so that the count cannot be doubled. `"*"` covers everyone, and there is no "everyone except". When two rules share a repository, list the authors by name in both. Drafts count too. Pull requests from forks are ignored.
 
 **`branch_updated`** Hands over a link that compares the old and new commit. Several updates during one run become one follow-up. The agent's own pushes count, so do not point this at a branch the agent pushes to by itself.
 
