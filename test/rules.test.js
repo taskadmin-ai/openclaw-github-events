@@ -49,6 +49,22 @@ test("pull request rules need authors, and everyone has to be written out", () =
   refused("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['a b is:open']\ninstructions: x", /authors/);
 });
 
+test("two pull request rules cannot share a pull request, or its fix attempts would double", () => {
+  const rule = (name, repos, authors) => `\n  - name: ${name}\n    event: pr_checks_failed\n    repos: ${repos}\n    authors: ${authors}\n    instructions: x`;
+  const names = (...rules) => {
+    const got = parseRules(file(...rules), ["acme"]);
+    return [got.rules.map((r) => r.name), got.problems.map((p) => p.text)];
+  };
+  assert.deepEqual(names(rule("a", "[acme/web]", "[octocat]"), rule("b", "[acme/web]", "[hubot]"), rule("c", "[acme/api]", "[octocat]")), [["a", "b", "c"], []], "other authors or other repositories are fine");
+  for (const second of [rule("b", "[acme/web]", "[Octocat]"), rule("b", "[acme/api, acme/web]", "['*']"), rule("b", "[acme/web]", "[hubot, octocat]")]) {
+    const [kept, problems] = names(rule("a", "[acme/web]", "[octocat]"), second);
+    assert.deepEqual(kept, ["a"]);
+    assert.match(problems[0], /the rule `a` already covers some of these pull requests/);
+  }
+  const [kept] = names(rule("a", "[acme/web]", "['*']"), rule("b", "[acme/web]", "[octocat]"));
+  assert.deepEqual(kept, ["a"], "everyone includes anyone");
+});
+
 test("typos and wrong values are refused, not ignored", () => {
   refused(review("instruction: y"), /`instruction` is not a setting/);
   refused(review("workflows: [a.yml]"), /`workflows` is not a setting for review_requested/);

@@ -33,7 +33,7 @@ import {
  *   doneAt?: number, seenAt?: number, startedAt?: number, endedAt?: number, outcome?: "ok" | "error",
  *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
  *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
- *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean,
+ *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean, answered?: boolean,
  *   startFailures?: number, notBefore?: number,
  * }} Item
  */
@@ -526,6 +526,7 @@ export function createEngine(deps) {
     item.doneAt = now();
     item.attempt = 0;
     delete item.runId;
+    delete item.answered;
     markHandled(item);
     queue.delete(item.key);
     if (item.event === "review_requested" && !gaveUp && item.round >= settings.maxReviewRounds) item.checkLimit = true;
@@ -550,10 +551,6 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      if (item.event === "review_requested" && requestGone(item.key)) {
-        await finish(item);
-        continue;
-      }
       if (item.outcome === undefined && item.runId && item.sessionKey) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
         const age = now() - (item.startedAt ?? now());
@@ -564,6 +561,16 @@ export function createEngine(deps) {
           item.outcome = status;
           item.endedAt = now();
         }
+      }
+      // The review is in, or the request was withdrawn. That is remembered: the request can
+      // be back before the run has ended, and it is then a new round, not a review that failed.
+      if (item.event === "review_requested" && requestGone(item.key)) item.answered = true;
+      if (item.event === "review_requested" && item.answered) {
+        // A run that still works keeps its slot until it ends: closing and reopening a pull
+        // request must not stack up runs.
+        if (item.outcome === undefined && item.runId) continue;
+        await finish(item);
+        continue;
       }
       if (item.outcome === undefined) continue;
       const endedAt = item.endedAt ?? 0; // set together with the outcome
@@ -634,7 +641,9 @@ export function createEngine(deps) {
       state.days = { date: today, runs: {} };
       resolve("daily:");
     }
-    return state.days.runs[rule] ?? 0;
+    // Only a count that was saved. A rule may be named like something every object has,
+    // "constructor" for one, and that must not be taken for its count.
+    return Object.hasOwn(state.days.runs, rule) ? Number(state.days.runs[rule]) || 0 : 0;
   }
 
   /**

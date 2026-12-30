@@ -15,7 +15,7 @@ test("a review: one opening message, one run in the thread's session, a second r
   assert.equal(h.started[0].sessionKey, "agent:main:slack:channel:c1:thread:m1");
   assert.match(h.started[0].message, /threadId "m1"/);
 
-  h.gh.reviews = []; await h.tick();
+  h.gh.reviews = []; h.end(); await h.tick();
   h.gh.reviews = [{ n: 1 }]; await h.tick();
   assert.equal(h.started.length, 2);
   assert.match(h.started[1].message, /round 2, attempt 1/);
@@ -63,7 +63,7 @@ test("the task says which round it is and leaves the rest to the rule", async ()
   const h = harness(file(REVIEWS));
   for (let round = 1; round <= 5; round += 1) {
     h.gh.reviews = [{ n: 1 }]; await h.tick();
-    h.gh.reviews = []; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick();
   }
   assert.match(h.started[4].message, /\(round 5, attempt 1\)/);
   assert.match(h.started[4].message, /Instructions for this rule:\nReview it\.\n/);
@@ -74,7 +74,7 @@ test("the round limit is announced as soon as the last round ends, once, also ac
   const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
   for (let i = 0; i < 2; i += 1) {
     h.gh.reviews = [{ n: 1 }]; await h.tick();
-    h.gh.reviews = []; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick();
   }
   assert.match(h.started[1].message, /last automatic round/);
   assert.doesNotMatch(h.started[1].message, /approve/i, "the verdict is the rule's to give");
@@ -100,7 +100,7 @@ test("chat and pull request are retried apart", async () => {
   const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
   h.gh.reviews = [{ n: 1 }]; await h.tick();
   h.gh.commentsDown = true;
-  h.gh.reviews = []; await h.tick();
+  h.gh.reviews = []; h.end(); await h.tick();
   assert.deepEqual([h.paused().length, h.gh.comments.length], [1, 0]);
   assert.match(h.failures.at(-1), /notice not delivered/);
   h.gh.commentsDown = false;
@@ -155,7 +155,7 @@ test("a pull request at its round limit keeps that limit while the request stays
   const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
   for (let i = 0; i < 2; i += 1) {
     h.gh.reviews = [{ n: 1 }]; await h.tick();
-    h.gh.reviews = []; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick();
   }
   h.gh.reviews = [{ n: 1 }];
   for (let day = 0; day < 40; day += 1) await h.tick(24 * 60 * 60 * 1000);
@@ -177,6 +177,8 @@ test("with more requests than one page, a request that left the page is asked fo
   h.gh.pullDown = true; await h.tick();
   assert.equal(h.engine.state.items[key].status, "active", "no answer about it is no answer");
   h.gh.pullDown = false; await h.tick();
+  assert.equal(h.engine.state.items[key].status, "active", "gone, but its run still works and keeps the slot");
+  h.end(); await h.tick();
   assert.equal(h.engine.state.items[key].status, "done", "really gone");
   assert.equal(h.started.length, 2, "and the next request gets the slot");
 });
@@ -223,7 +225,7 @@ test("a request through a team is asked for with the search, which knows the acc
   h.gh.reviews = [{ n: 2 }, { n: 3 }];
   await h.tick();
   assert.equal(h.engine.state.items[key].status, "active", "another team is requested and the search gives no answer");
-  h.gh.repoSearchDown = false; await h.tick();
+  h.gh.repoSearchDown = false; h.end(); await h.tick();
   assert.equal(h.engine.state.items[key].status, "done", "the search says it is not one of the account's teams");
 });
 
@@ -541,13 +543,60 @@ test("a branch run that keeps crashing is announced once and does not repeat the
 
 test("the daily limit is announced once, keeps the work, and ends at midnight UTC", async () => {
   const h = harness(file(REVIEWS), { maxRunsPerRulePerDay: 2 });
-  for (const n of [1, 2]) { h.gh.reviews = [{ n }]; await h.tick(); h.gh.reviews = []; await h.tick(); }
+  for (const n of [1, 2]) { h.gh.reviews = [{ n }]; await h.tick(); h.gh.reviews = []; h.end(); await h.tick(); }
   h.gh.reviews = [{ n: 3 }]; await h.tick(); await h.tick();
   h.boot(); await h.tick();
   assert.deepEqual([h.started.length, h.paused().length], [2, 1]);
   assert.match(h.paused()[0], /started 2 runs today.*\nIt continues after 00:00 UTC/);
   await h.tick(13 * 3600_000);
   assert.equal(h.started.length, 3);
+});
+
+test("the daily limit holds for a rule of any name", async () => {
+  // "constructor" is something every object has. Its count must still be a count.
+  for (const name of ["code-reviews", "constructor"]) {
+    const h = harness(file(REVIEWS.replace("code-reviews", name)), { maxRunsPerRulePerDay: 2, maxInFlight: 10 });
+    h.gh.reviews = [1, 2, 3, 4, 5, 6].map((n) => ({ n }));
+    await h.tick(); await h.tick();
+    h.boot(); await h.tick();
+    assert.equal(h.started.length, 2, name);
+    assert.equal(JSON.parse(h.saved).days.runs[name], 2, name);
+    assert.equal(h.paused().filter((t) => t.includes("daily limit")).length, 1, name);
+  }
+});
+
+test("a pull request that is closed and reopened does not stack up runs", async () => {
+  const h = harness(file(REVIEWS));
+  const key = "review_requested:acme/web#1";
+  for (let i = 0; i < 4; i += 1) {
+    h.gh.reviews = [{ n: 1 }]; await h.tick(); // open, review requested
+    h.gh.reviews = []; await h.tick();          // closed: the request is gone, the run still works
+  }
+  assert.equal(h.started.length, 1, "one run at once is the host's limit");
+  assert.equal(h.engine.state.items[key].status, "active");
+  h.end(); await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "its slot is free once the run has ended");
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.match(h.started[1].message, /round 2, attempt 1/);
+});
+
+test("a review that is requested again before its run has ended is a new round, not a failed one", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 2 });
+  h.gh.reviews = [{ n: 1 }]; await h.tick();  // requested, run 1 starts
+  h.gh.reviews = []; await h.tick();           // the review is in, the run still reports
+  h.gh.reviews = [{ n: 1 }]; await h.tick();  // the author asks again before the run has ended
+  assert.equal(h.started.length, 1, "one run at once");
+  h.end(); await h.tick(); await h.tick();     // the run ends, and the new request gets its turn
+  assert.equal(h.started.length, 2);
+  assert.match(h.started[1].message, /\(round 2, attempt 1\)/, "a new round with all its tries");
+
+  // The same again in the last round: the limit of two holds, and nothing is called a failure.
+  h.gh.reviews = []; await h.tick();
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.end(); for (let i = 0; i < 4; i += 1) await h.tick();
+  assert.equal(h.started.length, 2, "no third run");
+  assert.ok(h.paused().some((t) => /limit of 2 review rounds/.test(t)));
+  assert.ok(!h.paused().some((t) => /did not get done/.test(t)), "no review is reported as failed");
 });
 
 test("one failure run at a time, while other work goes on up to the limit", async () => {
@@ -559,7 +608,8 @@ test("one failure run at a time, while other work goes on up to the limit", asyn
   await h.tick();
   const kinds = h.started.map((r) => /event (\w+)/.exec(r.message)[1]);
   assert.deepEqual(kinds, ["review_requested", "review_requested", "review_requested"]);
-  h.gh.reviews = []; await h.tick();
+  h.gh.reviews = []; for (const run of Object.keys(h.runs)) h.runs[run] = "ok";
+  await h.tick();
   assert.deepEqual(h.started.slice(3).map((r) => /event (\w+)/.exec(r.message)[1]), ["workflow_failed"]);
   h.end(); await h.tick();
   assert.match(h.started[4].message, /event pr_checks_failed/);
@@ -678,7 +728,7 @@ test("every message with a number reads right for one and for many", async () =>
   // One review round, one try, one run a day.
   const round = harness(file(REVIEWS), { maxReviewRounds: 1, maxAttempts: 1, maxRunsPerRulePerDay: 1 });
   round.gh.reviews = [{ n: 1 }, { n: 2 }]; await round.tick();
-  round.gh.reviews = [{ n: 2 }]; await round.tick(); await round.tick();
+  round.gh.reviews = [{ n: 2 }]; round.end(); await round.tick(); await round.tick();
   assert.ok(round.paused().some((t) => /limit of 1 review round,/.test(t)));
   assert.ok(round.paused().some((t) => /has started 1 run today/.test(t)));
   texts.push(...round.texts(), ...round.gh.comments.map((c) => c.body));
