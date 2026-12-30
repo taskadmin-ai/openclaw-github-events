@@ -2,7 +2,7 @@
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
 import { count, errorText, followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
-import { ruleCoversRepo } from "./rules.js";
+import { isRepoAllowed, ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
   reviewStillRequested, whoAmI,
@@ -34,7 +34,7 @@ import {
  *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
  *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
  *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean,
- *   startFailures?: number, notBefore?: number,
+ *   startFailures?: number, notBefore?: number, followUpAt?: number,
  * }} Item
  */
 
@@ -159,8 +159,17 @@ export function createEngine(deps) {
   async function commentOnce(notice) {
     if (!notice.comment) return;
     const { repo, number, body, marker } = notice.comment;
+    // A notice can be older than a change to the rules, the host config or the repository.
+    // A comment is only written where a run could still start.
+    if (!isRepoAllowed(repo, settings.allowedRepos) || !(await deps.isPrivate(repo))) {
+      logger.warn(`github-events: not commenting on ${repo}#${number}: it is no longer a private repository that this host allows`);
+      return;
+    }
+    const login = (me ??= await whoAmI(github));
     const recent = await github.get(`/repos/${repo}/issues/${number}/comments?per_page=100&since=${new Date(notice.at - 60 * MINUTE).toISOString()}`);
-    if (Array.isArray(recent) && recent.some((/** @type {any} */ c) => typeof c?.body === "string" && c.body.startsWith(marker))) return;
+    // Only the plugin's own earlier comment counts. Anyone who may comment can write one that starts with the marker.
+    const mine = (/** @type {any} */ c) => typeof c?.body === "string" && c.body.startsWith(marker) && String(c.user?.login).toLowerCase() === login;
+    if (Array.isArray(recent) && recent.some(mine)) return;
     await github.post(`/repos/${repo}/issues/${number}/comments`, { body });
   }
 
@@ -182,7 +191,11 @@ export function createEngine(deps) {
             await act();
             notice[flag] = true;
           } catch (err) {
-            logger.warn(`github-events: could not ${flag === "sent" ? "post" : "comment"} notice ${id}: ${errorText(err)}`);
+            // A pull request that is gone or locked will not take the comment later either. A
+            // missing permission is different: that is for the operator to fix, so it is tried again.
+            const final = flag === "commented" && err instanceof GitHubError && !err.needs && [403, 404, 410, 422].includes(err.status);
+            if (final) notice.commented = true;
+            logger.warn(`github-events: ${final ? "gave up on the pull request comment for" : `could not ${flag === "sent" ? "post" : "comment"}`} notice ${id}: ${errorText(err)}`);
           }
           await save();
         }
@@ -534,13 +547,19 @@ export function createEngine(deps) {
 
   /** @param {Item} item */
   async function clearMarker(item) {
-    if (item.reactionId == null) return;
+    if (item.reactionId == null || (item.followUpAt ?? 0) > now()) return;
     try {
       await github.delete(`/repos/${item.repo}/issues/${item.number}/reactions/${item.reactionId}`);
       delete item.reactionId;
     } catch (err) {
-      if (err instanceof GitHubError && err.status >= 400 && err.status < 500) delete item.reactionId;
-      else logger.warn(`github-events: could not remove the marker from ${item.label}, will retry`);
+      // Moved, gone or not allowed: asking again changes nothing. Anything else is tried
+      // again, but once a minute and not on every pass.
+      if (err instanceof GitHubError && err.status >= 300 && err.status < 500) {
+        delete item.reactionId;
+      } else {
+        item.followUpAt = now() + MINUTE;
+        logger.warn(`github-events: could not remove the marker from ${item.label}, will retry`);
+      }
     }
   }
 
@@ -608,13 +627,14 @@ export function createEngine(deps) {
     }
     for (const item of Object.values(state.items)) {
       if (item.reactionId != null && item.status !== "active" && item.status !== "retry") await clearMarker(item);
-      if (!item.checkLimit) continue;
+      if (!item.checkLimit || (item.followUpAt ?? 0) > now()) continue;
       try {
         const pr = await github.get(`/repos/${item.repo}/pulls/${item.number}`);
         delete item.checkLimit;
         if (pr?.state === "open") announceReviewLimit(item, ruleByName.get(item.rule));
       } catch (err) {
-        if (err instanceof GitHubError && err.status === 404) delete item.checkLimit;
+        if (err instanceof GitHubError && err.status >= 300 && err.status < 500) delete item.checkLimit;
+        else item.followUpAt = now() + MINUTE;
       }
     }
   }

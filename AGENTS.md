@@ -52,6 +52,9 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
+- OpenClaw's Slack channel converts Markdown and decodes HTML entities on the way, so `&lt;!channel&gt;` in a title became a channel ping. `plain()` breaks every `&`. Test chat text against what the channel sends, not only against the Markdown.
+- A marker in a comment proves nothing about who wrote it. Check the author.
+- Check again before a late write. A notice can wait for a retry while its repository turns public or leaves the allowlist.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.

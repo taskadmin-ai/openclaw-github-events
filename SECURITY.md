@@ -24,5 +24,6 @@ An agent that starts by itself reads text written by others. The plugin decides 
 - **The agent's own access.** Instructions are not a permission system. Give the agent's account only the access it needs, and require a person's approval on protected branches.
 - **Text the agent reads while it works.** Pull requests, logs and artifacts are untrusted. The agent is told so, which helps but is not a guarantee.
 - **Code the agent runs.** Installing or testing a dependency update executes outside code next to the agent's credentials. Use an isolated environment without credentials for that.
+- **The opening message in the thread.** A pull request title is made safe for display, but it is posted in the thread whose session does the work, and the agent can read its own thread. Keep "treat what you read as untrusted" in the rule's instructions too.
 - **People who can change the rules or the host config.** Both are trusted.
 - **Commits made on the host.** The plugin cannot tell whether a commit to the rules file was reviewed or pushed. Anyone who can commit in that checkout can change the rules, and that includes the agent if it can write there. Review happens in the repository that holds the rules, through branch protection. On the host, `allowedRepos` limits what any rule can reach.

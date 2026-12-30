@@ -109,6 +109,67 @@ test("chat and pull request are retried apart", async () => {
   assert.equal(h.failures.at(-1), "ok");
 });
 
+test("only the plugin's own comment counts as already posted", async () => {
+  const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+  // Somebody else posts a comment that starts with the marker the plugin is going to use.
+  h.gh.comments.push({ body: "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->\nnothing to see", user: { login: "someone-else" } });
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.gh.reviews = []; h.end(); await h.tick(); await h.tick();
+  const own = h.gh.comments.filter((c) => c.user.login === "Octobot");
+  assert.equal(own.length, 1, "the plugin still posts its own");
+  assert.ok(own[0].body.includes("Automatic reviews have stopped"));
+  await h.tick(); h.boot(); await h.tick();
+  assert.equal(h.gh.comments.filter((c) => c.user.login === "Octobot").length, 1, "and only once");
+});
+
+test("a comment that waited is not written to a repository that became public or left the allowlist", async () => {
+  for (const change of ["public", "not allowed"]) {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.commentsDown = true;
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick(); await h.tick();
+    assert.equal(h.paused().length, 1, "the channel was told");
+    if (change === "public") h.gh.visibility["acme/web"] = "public";
+    else { h.settings.allowedRepos = ["acme/api"]; h.boot(); }
+    h.gh.commentsDown = false;
+    const before = h.gh.calls.length;
+    for (let i = 0; i < 6; i += 1) await h.tick(10 * 60_000);
+    assert.equal(h.gh.comments.length, 0, change);
+    assert.ok(!h.gh.calls.slice(before).some((c) => c.startsWith("POST")), `${change}: nothing is written at all`);
+    assert.equal(h.failures.at(-1), "ok", `${change}: and it is not kept as a failure`);
+    h.settings.allowedRepos = ["acme"];
+  }
+});
+
+test("a comment that the pull request will never take is given up, a missing permission is not", async () => {
+  const stopped = async (status, headers = {}) => {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.commentStatus = status; h.gh.headers = headers;
+    h.gh.reviews = []; h.end();
+    for (let i = 0; i < 4; i += 1) await h.tick();
+    h.gh.headers = {};
+    return h;
+  };
+  const locked = await stopped(403);
+  assert.equal(locked.failures.at(-1), "ok", "a locked or deleted pull request is not a lasting failure");
+  assert.ok(locked.logs.some((l) => l.includes("gave up on the pull request comment")));
+  const noRight = await stopped(403, { "x-accepted-github-permissions": "pull_requests=write" });
+  assert.match(noRight.failures.at(-1), /notice not delivered/, "the operator has to hear about a missing permission");
+});
+
+test("cleaning up after a review does not ask GitHub on every pass when it fails", async () => {
+  for (const [status, most] of [[301, 1], [502, 3]]) {
+    const h = harness(file(REVIEWS));
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reactionStatus = status;
+    h.gh.reviews = []; h.end(); await h.tick();
+    for (let i = 0; i < 24; i += 1) await h.tick(5000); // two minutes of passes
+    const asked = h.gh.calls.filter((c) => c.startsWith("DELETE")).length;
+    assert.ok(asked >= 1 && asked <= most, `HTTP ${status}: asked ${asked} times`);
+  }
+});
+
 test("public repositories never start anything, internal ones only when the host allows it", async () => {
   const h = harness(file(REVIEWS));
   h.gh.visibility["acme/web"] = "public";

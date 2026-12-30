@@ -40,7 +40,7 @@ export function fakeGitHub() {
     calls: [], down: false, status: 0, headers: {}, visibility: { "acme/web": "private", "acme/api": "private" },
     reviews: [], failing: [], runs: [], jobs: {}, heads: { main: SHA("a") }, prState: "open", comments: [], commentsDown: false,
     missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
-    pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false,
+    pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false, commentStatus: 0, reactionStatus: 0,
   };
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
@@ -109,11 +109,12 @@ export function fakeGitHub() {
     if (/\/issues\/\d+\/comments/.test(path)) {
       if (init.method === "GET") return reply(gh.comments);
       if (gh.commentsDown) return reply({}, 502);
-      gh.comments.push(JSON.parse(init.body));
+      if (gh.commentStatus) return reply({}, gh.commentStatus);
+      gh.comments.push({ ...JSON.parse(init.body), user: { login: "Octobot" } }); // written by the token's account
       return reply({ id: gh.comments.length }, 201);
     }
     if (/\/reactions$/.test(path)) return reply({ id: 7 }, 201);
-    if (/\/reactions\/7$/.test(path)) return reply(null, 204);
+    if (/\/reactions\/7$/.test(path)) return gh.reactionStatus ? reply({}, gh.reactionStatus) : reply(null, 204);
     throw new Error(`unexpected call ${path}`);
   };
   return gh;
