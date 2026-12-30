@@ -1,7 +1,7 @@
 // The engine: decides what starts, when it counts as finished, and what is announced.
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
-import { code, count, errorText, followUpMessage, handoff, marked, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
+import { code, count, errorText, followUpMessage, handoff, label, marked, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
 import { isRepoAllowed, ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
@@ -287,7 +287,7 @@ export function createEngine(deps) {
     announce(id, {
       reportTo: rule?.reportTo ?? item.reportTo,
       text: pauseMessage({
-        rule: item.rule, where: plain(item.label), url: item.url, reason, title,
+        rule: item.rule, where: label(item.label), url: item.url, reason, title,
         next: item.number ? "To continue, ask me here to take another look." : "To continue, ask me here to look at it.",
       }),
       log: `${item.rule}: ${item.label}: ${reason}`,
@@ -905,7 +905,7 @@ export function createEngine(deps) {
       if (next.startFailures >= 3) {
         announce(`start:${candidate.key}:${candidate.revision}`, {
           reportTo: rule.reportTo,
-          text: pauseMessage({ rule: rule.name, where: plain(candidate.label), url: candidate.url, title: "Could not start", reason: "The agent run is refused by its host. I'll keep trying, but someone may need to check the setup." }),
+          text: pauseMessage({ rule: rule.name, where: label(candidate.label), url: candidate.url, title: "Could not start", reason: "The agent run is refused by its host. I'll keep trying, but someone may need to check the setup." }),
         });
       }
       await save();
