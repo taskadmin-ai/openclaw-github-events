@@ -1,0 +1,84 @@
+# Working on this repository
+
+An OpenClaw plugin that starts agent runs from GitHub events. Read `README.md` for what it does and `SECURITY.md` for what it protects.
+
+## This repository is public
+
+Write everything here for a stranger: code, comments, tests, docs, branch names, commit messages, issues and pull requests. That holds even while the repository is still private, because its history will be public too.
+
+What belongs here:
+
+- the plugin, its tests and its docs
+- the technical reason for a change, described so that anyone can follow it
+- public facts about OpenClaw and GitHub, with a link where it helps
+- made-up examples: `acme/web`, `octocat`, `C0123456789`, `/path/to/checkout`
+
+Anything else does not. When in doubt, leave it out and ask a maintainer. Read the whole outgoing diff and the commit messages before every push. If something slipped through, stop and tell a maintainer, because a later commit does not remove it.
+
+Report a security problem the way `SECURITY.md` says.
+
+## Layout
+
+| File | Holds |
+|---|---|
+| `index.js` | Wiring to OpenClaw. No decisions |
+| `src/engine.js` | What starts, when it is finished, what is announced. All I/O is passed in |
+| `src/sources.js` | What is read from GitHub for each event |
+| `src/github.js` | Requests, conditional requests, rate limits |
+| `src/rules.js` | Parsing and checking the rules file |
+| `src/messages.js` | Every text the plugin writes, and the task given to the agent |
+| `src/runtime.js` | Sending, sessions, run status, the state file |
+| `src/settings.js` | Host settings and defaults |
+
+Plain JavaScript with JSDoc types and no build step, so people can read what runs. One runtime dependency, `yaml`. Do not add another without a strong reason.
+
+## Rules that must not break
+
+1. Nothing starts for a public repository, and only for repositories in the host's `allowedRepos`.
+2. The agent's task holds the rule's instructions, plus links and IDs that matched a strict pattern. Never a title, author, log line or other free text from GitHub.
+3. GitHub text goes through `plain()` before it is posted anywhere.
+4. When the plugin stops or skips work because of a limit or a failure, it says so itself, once. Silence is a bug.
+5. A failed GitHub call changes nothing. It must never look like "the list is empty".
+6. The opening message is saved before the run starts, so a restart repeats neither the message nor the run.
+7. A rule cannot widen what the host allows. New limits belong in the host config, new choices in the rules file.
+
+## Things learned the hard way
+
+- GitHub's search can miss a failed check for a long time. List pull requests directly.
+- Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
+- A runner that is shut down also reports `failure`. Look for a failed step.
+- A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.
+- Some YAML parsers read the key `on` as true, so the key is `event`.
+- A service ID has to be unique over all plugins on the Gateway.
+- The work runs in the session of its chat thread, so a person who replies there reaches the session that did it. Keep `threadSessionKey` in step with how OpenClaw names those sessions.
+- A Discord thread made from a message has that message's ID. A Slack thread is named by its first message.
+- Installing or reconfiguring the plugin makes the Gateway reconnect its chat channels, which can stop an agent's running turn. An agent that updates its own Gateway should do it from a separate process and check the result afterwards.
+
+## Changing something
+
+- Work on a branch and open a pull request. Do not push to `main`.
+- Add a test for every behavior you change. For a safeguard, also remove it once and see the test fail.
+- A new or changed rule setting also needs `schema/github-events.schema.json`, `README.md` and `examples/github.yml`. A new host setting needs `openclaw.plugin.json` and `README.md`. A new GitHub call may need the permissions table in `README.md`.
+- Add settings when someone needs them, not before.
+- Write docs and messages in short, plain sentences.
+
+## Releasing
+
+Versions follow [Semantic Versioning](https://semver.org). A fix raises the last number, a new feature the middle one. While the version starts with 0, a breaking change also raises the middle one. Breaking means that someone has to change a rules file or a host config, or loses saved state. The `version` in the rules file is the format of that file, not the version of the plugin.
+
+1. In a pull request, set the new version with `npm version <x.y.z> --no-git-tag-version` and add its section to `CHANGELOG.md`. Say what to change when it is breaking.
+2. After the merge, a maintainer tags that commit on `main`: `git tag -s v<x.y.z> -m v<x.y.z>`, then `git push origin v<x.y.z>`.
+3. The release workflow checks that the tag, the version and the changelog agree and that the commit is on `main`. It runs the tests and publishes a GitHub Release with the package.
+
+Never move or reuse a tag. A bad release is fixed by a new one.
+
+## Checks
+
+    npm ci
+    npm test
+    npm run check-example
+    npm run typecheck
+
+`npm run typecheck` needs the OpenClaw SDK types in `.openclaw-sdk/`. `.github/workflows/ci.yml` shows how to get them. CI runs all of this against the oldest supported OpenClaw version and the latest one.
+
+The tests use a simulated GitHub in `test/helpers.js`. For a real try, use a private repository of your own and a rule on a temporary branch, then remove both.

@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GitHub Events rules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "report_to",
+    "rules"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "report_to": {
+      "$ref": "#/$defs/reportTo"
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "reportTo": {
+      "type": "string",
+      "pattern": "^(slack|discord):channel:[A-Za-z0-9]{1,40}$",
+      "description": "For example slack:channel:C0123456789"
+    },
+    "exactRepos": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "event",
+        "repos",
+        "instructions"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$"
+        },
+        "event": {
+          "enum": [
+            "review_requested",
+            "workflow_failed",
+            "pr_checks_failed",
+            "branch_updated"
+          ]
+        },
+        "repos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/(\\*|[A-Za-z0-9._-]{1,100})$"
+          }
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "workflows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\\.ya?ml$"
+          }
+        },
+        "branches": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 201
+          }
+        },
+        "authors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*|[A-Za-z0-9][A-Za-z0-9-]{0,38}(\\[bot\\])?)$"
+          }
+        },
+        "icon": {
+          "type": "string",
+          "description": "One emoji or one :shortcode:"
+        },
+        "report_to": {
+          "$ref": "#/$defs/reportTo"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "review_requested"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "workflows": false,
+              "branches": false,
+              "authors": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "workflow_failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "workflows",
+              "branches"
+            ],
+            "properties": {
+              "authors": false,
+              "repos": {
+                "$ref": "#/$defs/exactRepos"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "pr_checks_failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "authors"
+            ],
+            "properties": {
+              "workflows": false,
+              "branches": false,
+              "repos": {
+                "$ref": "#/$defs/exactRepos"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event": {
+                "const": "branch_updated"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "branches"
+            ],
+            "properties": {
+              "workflows": false,
+              "authors": false,
+              "repos": {
+                "$ref": "#/$defs/exactRepos"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

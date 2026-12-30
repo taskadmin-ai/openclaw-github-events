@@ -1,0 +1,41 @@
+# What starts the agent from GitHub without anyone asking.
+version: 1
+report_to: slack:channel:C0123456789 # #agent-events
+
+rules:
+  - name: code-reviews
+    event: review_requested
+    repos: [acme/*]
+    instructions: |
+      Review the pull request for bugs, missing tests and security problems.
+      Finish with one line in the thread: the verdict and a link to the review.
+
+  - name: nightly-e2e
+    event: workflow_failed
+    repos: [acme/web]
+    workflows: [nightly.yml]
+    branches: [main]
+    instructions: |
+      Find the cause: a flaky test, a real bug or the environment?
+      Check open and recently merged pull requests for a fix first.
+      Flaky test: open a pull request that fixes the test. Anything else: report it and stop.
+      Never rerun on main. Never skip or weaken a test to get a pass.
+
+  - name: dependency-fixes
+    icon: "📦" # optional, each event has a default
+    event: pr_checks_failed
+    repos: [acme/web, acme/api]
+    authors: ["dependabot[bot]"]
+    instructions: |
+      Patch and minor updates: fix the failure with a commit on the same pull request.
+      Major updates: explain what breaks and stop.
+      Never merge. Never skip or weaken a test to get a pass.
+
+  - name: docs-refresh
+    event: branch_updated
+    repos: [acme/api]
+    branches: [main]
+    report_to: slack:channel:C9876543210 # #docs, instead of the channel at the top
+    instructions: |
+      If the change affects documented behavior, open a pull request that updates docs/.
+      Otherwise say so in one line.
