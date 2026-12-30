@@ -1,0 +1,251 @@
+// The rules file: what starts the agent. Parsing and validation only, no I/O except in
+// createRulesStore. Every value that later reaches a GitHub path, a search query or a
+// chat message is checked here against a narrow pattern.
+
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { parseDocument } from "yaml";
+import { PAUSE_ICON, count } from "./messages.js";
+
+export const DEFAULT_ICONS = {
+  review_requested: "👀",
+  workflow_failed: "🔴",
+  pr_checks_failed: "🔧",
+  branch_updated: "🔄",
+};
+
+const MAX_RULES = 50;
+const MAX_WATCHES = 50;
+const MAX_INSTRUCTIONS = 8000;
+
+const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+/** "." and ".." are no repository names: in a request path they would point somewhere else. */
+const REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/(\*|(?!\.{1,2}$)[A-Za-z0-9._-]{1,100})$/;
+const WORKFLOW = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.ya?ml$/;
+const BRANCH = /^(?!.*(?:\.\.|\/\/|@\{))[A-Za-z0-9_][A-Za-z0-9._\/+#@-]{0,200}$/;
+const AUTHOR = /^(?:\*|[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?)$/;
+const REPORT_TO = /^(slack|discord):channel:([A-Za-z0-9]{1,40})$/;
+const SHORTCODE = /^:[a-z0-9_+-]{1,64}:$/;
+
+/** Fields each event needs besides name, event, repos and instructions. */
+const EVENT_FIELDS = {
+  review_requested: [],
+  workflow_failed: ["workflows", "branches"],
+  pr_checks_failed: ["authors"],
+  branch_updated: ["branches"],
+};
+const COMMON_FIELDS = ["name", "event", "repos", "instructions", "icon", "report_to"];
+
+/**
+ * @typedef {{ channel: string, id: string, raw: string }} ReportTo
+ * @typedef {{
+ *   name: string, event: keyof typeof DEFAULT_ICONS, icon: string, reportTo: ReportTo,
+ *   repos: string[], workflows: string[], branches: string[], authors: string[], instructions: string,
+ * }} Rule
+ * @typedef {{ id: string, rule?: string, text: string, reportTo?: ReportTo }} Problem
+ */
+
+function isIcon(value) {
+  if (SHORTCODE.test(value)) return true;
+  const graphemes = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(value)];
+  return graphemes.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value);
+}
+
+/** @returns {ReportTo | undefined} */
+export function parseReportTo(value) {
+  const m = typeof value === "string" ? REPORT_TO.exec(value.trim()) : null;
+  return m ? { channel: m[1], id: m[2], raw: m[0] } : undefined;
+}
+
+/** True when `repo` ("acme/api" or "acme/*") lies inside the host's allowlist. */
+export function isRepoAllowed(repo, allowedRepos) {
+  const lower = repo.toLowerCase();
+  const owner = lower.split("/")[0];
+  return allowedRepos.includes(owner) || allowedRepos.includes(`${owner}/*`) ||
+    (!lower.endsWith("/*") && allowedRepos.includes(lower));
+}
+
+/** True when a full repository name matches one of a rule's `repos`. */
+export function ruleCoversRepo(rule, repo) {
+  const lower = repo.toLowerCase();
+  return rule.repos.some((r) => r === lower || (r.endsWith("/*") && lower.startsWith(r.slice(0, -1))));
+}
+
+function stringList(value, pattern, field, example) {
+  if (!Array.isArray(value) || value.length === 0) return { error: `\`${field}\` must be a list with at least one entry` };
+  const bad = value.find((v) => typeof v !== "string" || !pattern.test(v));
+  if (bad !== undefined) return { error: `\`${field}\` has an entry that is not valid. Use exact names, for example ${example}` };
+  return { list: [...new Set(value)] };
+}
+
+/** @returns {{ rule?: Rule, error?: string }} */
+function parseRule(raw, fallback, allowedRepos) {
+  if (!Object.hasOwn(EVENT_FIELDS, raw.event)) {
+    return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).join(", ")}` };
+  }
+  const extra = EVENT_FIELDS[raw.event];
+  const unknown = Object.keys(raw).find((k) => !COMMON_FIELDS.includes(k) && !extra.includes(k));
+  if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for ${raw.event}` };
+
+  const repos = stringList(raw.repos, REPO, "repos", "acme/api");
+  if (repos.error) return { error: repos.error };
+  for (const repo of repos.list) {
+    if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `${raw.event} needs exact repositories, not ${repo}` };
+    if (!isRepoAllowed(repo, allowedRepos)) return { error: `${repo} is not a repository this agent's host allows` };
+  }
+
+  const lists = { workflows: [], branches: [], authors: [] };
+  const checks = {
+    workflows: [WORKFLOW, "ci.yml"], branches: [BRANCH, "main"], authors: [AUTHOR, "dependabot[bot]"],
+  };
+  for (const field of extra) {
+    const parsed = stringList(raw[field], checks[field][0], field, checks[field][1]);
+    if (parsed.error) return { error: parsed.error };
+    lists[field] = parsed.list;
+  }
+
+  if (typeof raw.instructions !== "string" || raw.instructions.trim() === "") return { error: "`instructions` is missing" };
+  if (raw.instructions.length > MAX_INSTRUCTIONS) return { error: `\`instructions\` is longer than ${MAX_INSTRUCTIONS} characters. Move the detail to a skill` };
+
+  let icon = DEFAULT_ICONS[raw.event];
+  if (raw.icon !== undefined) {
+    if (typeof raw.icon !== "string" || !isIcon(raw.icon.trim())) return { error: "`icon` must be one emoji or one :shortcode:" };
+    icon = raw.icon.trim();
+    if (icon.replace("\ufe0f", "") === PAUSE_ICON.replace("\ufe0f", "")) return { error: `\`icon\` cannot be ${PAUSE_ICON}, which marks limits and failures` };
+  }
+
+  const reportTo = raw.report_to === undefined ? fallback : parseReportTo(raw.report_to);
+  if (!reportTo) return { error: "`report_to` must look like slack:channel:C0123456789 or discord:channel:123456789" };
+
+  return {
+    rule: {
+      name: raw.name, event: raw.event, icon, reportTo,
+      repos: repos.list.map((r) => r.toLowerCase()),
+      workflows: lists.workflows, branches: lists.branches,
+      authors: lists.authors.map((a) => a.toLowerCase()),
+      instructions: raw.instructions.trim(),
+    },
+  };
+}
+
+/** How many separate things a rule polls GitHub for. */
+function watchCount(rule) {
+  if (rule.event === "workflow_failed") return rule.repos.length * rule.workflows.length * rule.branches.length;
+  if (rule.event === "branch_updated") return rule.repos.length * rule.branches.length;
+  return rule.event === "pr_checks_failed" ? rule.repos.length : 0;
+}
+
+/**
+ * Parse a rules file. `fatal` means nothing in the file can be used. Otherwise the valid
+ * rules are returned, with one problem per refused rule.
+ *
+ * @param {string} source @param {string[]} allowedRepos
+ * @returns {{ fatal?: string, reportTo?: ReportTo, rules: Rule[], problems: Problem[] }}
+ */
+export function parseRules(source, allowedRepos) {
+  const none = (fatal) => ({ fatal, rules: [], problems: [] });
+  let data;
+  try {
+    const doc = parseDocument(source, { uniqueKeys: true });
+    if (doc.errors.length) {
+      const line = doc.errors[0].linePos?.[0]?.line;
+      return none(`it is not valid YAML${line ? ` (line ${line})` : ""}`);
+    }
+    data = doc.toJS({ maxAliasCount: 0 });
+  } catch {
+    return none("it is not valid YAML");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return none("it is empty or not a list of settings");
+  if (data.version !== 1) return none("`version` must be 1");
+  const unknown = Object.keys(data).find((k) => !["version", "report_to", "rules"].includes(k));
+  if (unknown) return none("it has a top-level setting other than version, report_to and rules");
+  const reportTo = parseReportTo(data.report_to);
+  if (!reportTo) return none("the top-level `report_to` is missing or does not look like slack:channel:C0123456789");
+  if (!Array.isArray(data.rules)) return none("`rules` must be a list");
+  if (data.rules.length > MAX_RULES) return none(`it has more than ${MAX_RULES} rules`);
+
+  /** @type {Rule[]} */ const rules = [];
+  /** @type {Problem[]} */ const problems = [];
+  const names = new Set();
+  let watches = 0;
+  data.rules.forEach((raw, index) => {
+    const named = raw && typeof raw === "object" && typeof raw.name === "string" && NAME.test(raw.name) ? raw.name : undefined;
+    const refuse = (text) => problems.push({
+      id: `rule:${named ?? index + 1}`, rule: named, text,
+      reportTo: parseReportTo(raw?.report_to) ?? reportTo,
+    });
+    if (!named) return refuse(`rule number ${index + 1} needs a \`name\` in lower case letters, digits and hyphens`);
+    if (names.has(named)) return refuse("another rule already has this name");
+    names.add(named);
+    const { rule, error } = parseRule(raw, reportTo, allowedRepos);
+    if (!rule) return refuse(error);
+    if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
+    watches += watchCount(rule);
+    rules.push(rule);
+  });
+  return { reportTo, rules, problems };
+}
+
+/**
+ * Keeps the current rules. Reads the file on every call, so a change applies on the next
+ * poll. When the file cannot be used, the last good version stays active, also across a
+ * restart.
+ *
+ * @param {{
+ *   file: string, allowedRepos: string[], lastGoodFile: string,
+ *   isCommitted?: (file: string) => Promise<boolean>, logger: { info(m: string): void, warn(m: string): void },
+ * }} options
+ */
+export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted, logger }) {
+  let hash = "";
+  let failures = 0;
+  /** @type {ReturnType<typeof parseRules>} */
+  let current = { rules: [], problems: [] };
+
+  async function useLastGood() {
+    if (current.reportTo) return;
+    try {
+      const saved = parseRules(await readFile(lastGoodFile, "utf8"), allowedRepos);
+      if (!saved.fatal) current = saved;
+    } catch { /* nothing saved yet */ }
+  }
+
+  return {
+    /** @returns {Promise<{ reportTo?: ReportTo, rules: Rule[], problems: Problem[], changed: boolean, unreadable?: string }>} */
+    async refresh() {
+      let fatal;
+      let source = "";
+      try {
+        source = await readFile(file, "utf8");
+      } catch {
+        fatal = "it cannot be read";
+      }
+      const nextHash = createHash("sha256").update(source).digest("hex");
+      if (!fatal && nextHash === hash) {
+        failures = 0;
+        return { ...current, changed: false };
+      }
+      let parsed;
+      if (!fatal && isCommitted && !(await isCommitted(file))) fatal = "it has changes that are not committed to Git";
+      if (!fatal) {
+        parsed = parseRules(source, allowedRepos);
+        fatal = parsed.fatal;
+      }
+      if (fatal || !parsed) {
+        failures += 1;
+        await useLastGood();
+        // A checkout being updated can look broken for a moment, so report from the second time on.
+        return { ...current, changed: false, ...(failures > 1 ? { unreadable: fatal } : {}) };
+      }
+      failures = 0;
+      hash = nextHash;
+      current = parsed;
+      await mkdir(dirname(lastGoodFile), { recursive: true });
+      await writeFile(`${lastGoodFile}.tmp`, source, { mode: 0o600 });
+      await rename(`${lastGoodFile}.tmp`, lastGoodFile);
+      logger.info(`github-events: loaded ${count(parsed.rules.length, "rule")}, refused ${parsed.problems.length}`);
+      return { ...current, changed: true };
+    },
+  };
+}
