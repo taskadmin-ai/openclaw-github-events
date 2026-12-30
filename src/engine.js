@@ -990,6 +990,8 @@ export function createEngine(deps) {
       try {
         await start(candidate);
       } catch (err) {
+        // A read that the stop cut off: the work is still in line after the restart.
+        if (stopping()) return;
         // GitHub or the chat channel failed before anything started. Try again next time.
         holdUntil.set(candidate.key, now() + MINUTE);
         startProblems.set(candidate.key, `${candidate.rule.name}: ${errorText(err)}`);
