@@ -150,6 +150,7 @@ export function harness(source, config = {}, deps = {}) {
       startRun: async (r) => {
         if (h.startDown) throw new Error("refused");
         h.started.push(r);
+        if (h.startRunWithoutId) return {}; // a host that starts the run and does not say which one it is
         const runId = `run${h.started.length}`;
         h.runs[runId] = "running";
         return { runId };

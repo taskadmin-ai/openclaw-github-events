@@ -31,6 +31,11 @@ jobs:
           if ! git merge-base --is-ancestor HEAD origin/main; then
             echo "::error::The tagged commit is not on main."; exit 1
           fi
+      - name: Pack what was tagged, before any tool has run here
+        id: pack
+        run: |
+          npm pack --silent
+          echo "sha256=$(sha256sum openclaw-github-events-*.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run check-example
@@ -47,6 +52,8 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           node scripts/release-notes.js "$version" > notes.md
-          npm pack --silent
+          # The package is the one from before the tests and the type check ran. Nothing they
+          # installed or ran may have changed it.
+          echo "${{ steps.pack.outputs.sha256 }}  openclaw-github-events-$version.tgz" | sha256sum --check --strict
           prerelease=""; case "$version" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" "openclaw-github-events-$version.tgz" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md $prerelease

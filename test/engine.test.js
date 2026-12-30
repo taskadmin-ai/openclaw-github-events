@@ -706,6 +706,64 @@ test("a crash between the opening message and the run does not repeat the messag
   assert.deepEqual([h.started.length, h.sent.length], [1, 1]);
 });
 
+test("a saved state that this plugin could not have written stops it, and nothing is sent", async () => {
+  const good = async () => {
+    const h = harness(file(REVIEWS), { maxReviewRounds: 1 });
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    h.gh.reviews = []; h.end(); await h.tick();
+    return h;
+  };
+  const key = "review_requested:acme/web#1";
+  for (const [what, change] of [
+    ["items is no map", (s) => { s.items = null; }],
+    ["a repository that is a path", (s) => { s.items[key].repo = "acme/web/../../user/emails?"; }],
+    ["a repository the key does not name", (s) => { s.items[key].repo = "other/secret"; }],
+    ["a link to another site", (s) => { s.items[key].url = "https://evil.example/acme/web/pull/1"; }],
+    ["a link with chat syntax in it", (s) => { s.items[key].url = "https://github.com/acme/web/pull/1|x> <!channel>"; }],
+    ["a thread on another platform", (s) => { s.items[key].thread.channel = "teams"; }],
+    ["a notice for a repository that is a path", (s) => { s.notices.x = { text: "t", sent: true, commented: false, comment: { repo: "../user", number: 1, body: "b", marker: "m" } }; }],
+    ["a notice to a channel of no known kind", (s) => { s.notices.x = { text: "<!channel>", sent: false, commented: true, reportTo: { channel: "anywhere", id: "C1" } }; }],
+  ]) {
+    const h = await good();
+    const saved = JSON.parse(h.saved); change(saved); h.saved = JSON.stringify(saved);
+    const before = [h.sent.length, h.started.length, h.gh.calls.length];
+    h.boot();
+    await assert.rejects(h.tick(), /the saved state cannot be used: .* is not what this plugin writes/, what);
+    await assert.rejects(h.tick(), /the saved state cannot be used/, `${what}: also on the next pass`);
+    assert.deepEqual([h.sent.length, h.started.length, h.gh.calls.length], before, `${what}: nothing is sent, started or asked`);
+  }
+  const fine = await good(); fine.boot(); await fine.tick();
+  assert.equal(fine.failures.at(-1), "ok", "its own state loads");
+});
+
+test("a run that the host started without naming it ends by time", async () => {
+  const h = harness(file(DOCS), { jobTimeoutSeconds: 300 });
+  await h.tick();
+  h.gh.heads.main = SHA("b");
+  h.startRunWithoutId = true; await h.tick();
+  assert.equal(h.started.length, 1);
+  for (let i = 0; i < 3; i += 1) await h.tick();
+  assert.equal(h.engine.state.items["branch_updated:docs:acme/web:main"].status, "active", "inside the time a run may take");
+  // Each try ends by time like a run that failed, and after the last one a person is told.
+  for (let i = 0; i < 20; i += 1) await h.tick();
+  assert.equal(h.engine.state.items["branch_updated:docs:acme/web:main"].status, "done", "it does not hold its slot for good");
+  assert.equal(h.started.length, 3);
+  assert.ok(h.paused().some((t) => /My run failed 3 times/.test(t)));
+});
+
+test("the two settings that had no test: how often reviews are looked for, and the eyes reaction", async () => {
+  const fast = harness(file(REVIEWS), { reviewPollSeconds: 5 });
+  const slow = harness(file(REVIEWS), { reviewPollSeconds: 120 });
+  for (const h of [fast, slow]) for (let i = 0; i < 24; i += 1) await h.tick(5000); // two minutes
+  const searches = (h) => h.gh.calls.filter((c) => c.includes("/search/issues")).length;
+  assert.ok(searches(fast) >= 20 && searches(slow) <= 2, `fast ${searches(fast)}, slow ${searches(slow)}`);
+  for (const [reactOnPickup, reactions] of [[true, 1], [false, 0]]) {
+    const h = harness(file(REVIEWS), { reactOnPickup });
+    h.gh.reviews = [{ n: 1 }]; await h.tick();
+    assert.equal(h.gh.calls.filter((c) => c.startsWith("POST") && c.endsWith("/reactions")).length, reactions, `reactOnPickup: ${reactOnPickup}`);
+  }
+});
+
 test("a restart in the middle of a run does not start it again", async () => {
   const h = harness(file(REVIEWS, DOCS));
   h.gh.reviews = [{ n: 1 }];

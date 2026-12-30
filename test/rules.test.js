@@ -43,6 +43,13 @@ test("workflow and branch rules take exact names only", () => {
   refused("event: workflow_failed\nrepos: [acme/web]\nworkflows: [ci.yml]\ninstructions: x", /branches/);
 });
 
+test("an app's name without [bot] is refused, because it would never match", () => {
+  for (const name of ["dependabot", "Renovate", "github-actions"]) {
+    refused(`event: pr_checks_failed\nrepos: [acme/web]\nauthors: [${name}]\ninstructions: x`, new RegExp(`The account is called ${name.toLowerCase()}\\[bot\\]`));
+  }
+  assert.equal(one("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['dependabot[bot]', octocat]\ninstructions: x").rules.length, 1);
+});
+
 test("pull request rules need authors, and everyone has to be written out", () => {
   refused("event: pr_checks_failed\nrepos: [acme/web]\ninstructions: x", /authors/);
   assert.deepEqual(one("event: pr_checks_failed\nrepos: [acme/web]\nauthors: ['*']\ninstructions: x").rules[0].authors, ["*"]);
