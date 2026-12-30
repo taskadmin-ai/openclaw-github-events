@@ -550,10 +550,6 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      if (item.event === "review_requested" && requestGone(item.key)) {
-        await finish(item);
-        continue;
-      }
       if (item.outcome === undefined && item.runId && item.sessionKey) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
         const age = now() - (item.startedAt ?? now());
@@ -564,6 +560,13 @@ export function createEngine(deps) {
           item.outcome = status;
           item.endedAt = now();
         }
+      }
+      if (item.event === "review_requested" && requestGone(item.key)) {
+        // The review is in, or the request was withdrawn. A run that still works keeps its
+        // slot until it ends: closing and reopening a pull request must not stack up runs.
+        if (item.outcome === undefined && item.runId) continue;
+        await finish(item);
+        continue;
       }
       if (item.outcome === undefined) continue;
       const endedAt = item.endedAt ?? 0; // set together with the outcome
@@ -634,7 +637,9 @@ export function createEngine(deps) {
       state.days = { date: today, runs: {} };
       resolve("daily:");
     }
-    return state.days.runs[rule] ?? 0;
+    // Only a count that was saved. A rule may be named like something every object has,
+    // "constructor" for one, and that must not be taken for its count.
+    return Object.hasOwn(state.days.runs, rule) ? Number(state.days.runs[rule]) || 0 : 0;
   }
 
   /**

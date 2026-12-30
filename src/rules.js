@@ -149,6 +149,16 @@ function parseRule(raw, fallback, allowedRepos) {
   };
 }
 
+/**
+ * Whether two `pr_checks_failed` rules could both take the same pull request. Fix attempts
+ * are counted per rule, so two such rules would give one pull request twice the host's limit.
+ * @param {Rule} a @param {Rule} b
+ */
+function sharePullRequests(a, b) {
+  return a.repos.some((repo) => b.repos.includes(repo)) &&
+    (a.authors.includes("*") || b.authors.includes("*") || a.authors.some((author) => b.authors.includes(author)));
+}
+
 /** How many separate things a rule polls GitHub for. @param {Rule} rule */
 function watchCount(rule) {
   if (rule.event === "workflow_failed") return rule.repos.length * rule.workflows.length * rule.branches.length;
@@ -203,6 +213,8 @@ export function parseRules(source, allowedRepos) {
     const { rule, error } = parseRule(raw, reportTo, allowedRepos);
     if (!rule) return refuse(error ?? "it is not valid");
     if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
+    const taken = rule.event === "pr_checks_failed" && rules.find((other) => other.event === "pr_checks_failed" && sharePullRequests(other, rule));
+    if (taken) return refuse(`the rule \`${taken.name}\` already covers some of these pull requests. Give each rule its own repositories or authors`);
     watches += watchCount(rule);
     rules.push(rule);
   });

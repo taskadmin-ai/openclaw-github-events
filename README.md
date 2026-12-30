@@ -96,7 +96,7 @@ The agent is told which round it is, so the instructions can use that. The examp
 
 **`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored.
 
-**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Drafts count too. Pull requests from forks are ignored.
+**`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Two rules cannot cover the same author in the same repository: the second one is refused, so that the count cannot be doubled. Drafts count too. Pull requests from forks are ignored.
 
 **`branch_updated`** Hands over a link that compares the old and new commit. Several updates during one run become one follow-up. The agent's own pushes count, so do not point this at a branch the agent pushes to by itself.
 
