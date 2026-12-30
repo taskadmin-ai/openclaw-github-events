@@ -33,11 +33,15 @@ export function plain(value, max = 120) {
 }
 
 /**
- * What an error says, for a log line or a health report. Anything can be thrown, so this
- * does not assume an `Error`.
+ * What an error says, for a log line or a health report. Anything can be thrown: an `Error`,
+ * a plain object with a `message`, a string, or nothing at all. The message is used when
+ * there is one, otherwise the value itself.
  * @param {unknown} err
  */
-export const errorText = (err) => (err instanceof Error ? err.message : String(err));
+export const errorText = (err) => {
+  const message = err && typeof err === "object" && "message" in err ? err.message : undefined;
+  return String(message ?? err);
+};
 
 /**
  * @typedef {import("./sources.js").Candidate} Candidate
