@@ -149,6 +149,17 @@ function parseRule(raw, fallback, allowedRepos) {
   };
 }
 
+/**
+ * The name of an earlier review rule that leaves this one nothing to take, or undefined.
+ * @param {Rule} rule @param {Rule[]} earlier
+ */
+function shadowedBy(rule, earlier) {
+  const reviews = earlier.filter((other) => other.event === "review_requested");
+  /** @param {string} repo */
+  const takenBy = (repo) => reviews.find((other) => other.repos.includes(repo) || (!repo.endsWith("/*") && ruleCoversRepo(other, repo)));
+  return rule.repos.every((repo) => takenBy(repo)) ? takenBy(rule.repos[0] ?? "")?.name : undefined;
+}
+
 /** How many separate things a rule polls GitHub for. @param {Rule} rule */
 function watchCount(rule) {
   if (rule.event === "workflow_failed") return rule.repos.length * rule.workflows.length * rule.branches.length;
@@ -202,6 +213,10 @@ export function parseRules(source, allowedRepos) {
     names.add(named);
     const { rule, error } = parseRule(raw, reportTo, allowedRepos);
     if (!rule) return refuse(error ?? "it is not valid");
+    // The first review rule that covers a repository takes its requests. A later one that
+    // has nothing left to take would load and never be used.
+    const shadow = rule.event === "review_requested" ? shadowedBy(rule, rules) : undefined;
+    if (shadow) return refuse(`it is never used: the rule \`${shadow}\` comes first and already takes every repository it names. Put the more specific rule first`);
     if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
     watches += watchCount(rule);
     rules.push(rule);

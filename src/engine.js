@@ -5,7 +5,7 @@ import { count, errorText, followUpMessage, handoff, openingMessage, pauseCommen
 import { ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
-  reviewStillRequested, whoAmI,
+  reviewScopes, reviewStillRequested, whoAmI,
 } from "./sources.js";
 
 /**
@@ -128,6 +128,8 @@ export function createEngine(deps) {
   let reviewUnknown = new Set();
   /** The login of the token's account, asked for once when it is first needed. @type {string | undefined} */
   let me;
+  /** Repositories in review rules that are not there, or not private. They are announced and left out of the search. @type {Set<string>} */
+  const unseen = new Set();
   let lastHealth = "";
 
   const save = () => deps.store.save(state);
@@ -233,6 +235,7 @@ export function createEngine(deps) {
         reason: limited ? "rate limit" : !(err instanceof GitHubError) || !err.status ? "no answer"
           : err.needs ? `the token has no permission for ${err.needs}`
           : err.status >= 300 && err.status < 400 ? "a repository was renamed or moved, so its rule needs the new name"
+          : err.status === 422 ? "GitHub cannot search an owner or repository that a rule names: it does not exist, or the token cannot see it"
           : `HTTP ${err.status}`,
       });
       logger.warn(`github-events: poll failed (${kind}), nothing changed: ${errorText(err)}`);
@@ -275,6 +278,34 @@ export function createEngine(deps) {
   function touch(key) {
     const item = state.items[key];
     if (item && now() - (item.seenAt ?? 0) >= HOUR) item.seenAt = now();
+  }
+
+  /** The notice for a repository in a review rule that no request can come from. @param {Rule} rule @param {string} repo */
+  const reviewRepoId = (rule, repo) => `missing:review_requested:${rule.name}:${repo}`;
+
+  /**
+   * Review requests are found by a search, and a search says nothing about a repository it
+   * does not find. Every repository that a review rule names exactly is asked for, so a
+   * wrong name or a public repository is announced instead of staying quiet for good.
+   * @param {Rule} rule
+   */
+  async function pollReviewRule(rule) {
+    for (const repo of rule.repos) {
+      if (repo.endsWith("/*")) continue;
+      const id = reviewRepoId(rule, repo);
+      const polled = await attempt(id.slice("missing:".length), rule, () => deps.isPrivate(repo));
+      if (!polled.ok) continue;
+      if (polled.value) {
+        unseen.delete(repo);
+        delete state.notices[id];
+      } else {
+        unseen.add(repo);
+        announce(id, { reportTo: rule.reportTo, text: pauseMessage({
+          rule: rule.name, title: "Nothing to watch",
+          reason: `${plain(repo)} does not exist, is not private, or I can't see it, so no review request from it will reach me. Check the rule.`,
+        }) });
+      }
+    }
   }
 
   /** @param {Rule} rule */
@@ -394,9 +425,11 @@ export function createEngine(deps) {
     reviewList = undefined;
     const reviewRules = rules.filter((r) => r.event === "review_requested");
     const firstReviewRule = reviewRules[0]; // problems with the list are reported to its channel
-    if (t >= nextPoll.review && firstReviewRule) {
+    const scopes = reviewScopes(reviewRules, unseen);
+    if (scopes.length === 0) failing.delete("review_requested"); // nothing that can be searched, so nothing that fails
+    if (t >= nextPoll.review && firstReviewRule && scopes.length > 0) {
       nextPoll.review = t + settings.reviewPollSeconds * 1000;
-      const polled = await attempt("review_requested", firstReviewRule, () => pollReviewRequests(github, reviewRules, settings));
+      const polled = await attempt("review_requested", firstReviewRule, () => pollReviewRequests(github, reviewRules, settings, scopes));
       if (polled.ok) {
         const { value } = polled;
         reviewList = new Map(value.candidates.map((c) => /** @type {[string, Candidate]} */ ([c.key, c])));
@@ -425,7 +458,8 @@ export function createEngine(deps) {
     if (t >= nextPoll.other) {
       nextPoll.other = t + settings.pollSeconds * 1000;
       for (const rule of rules) {
-        if (rule.event === "workflow_failed") await pollWorkflowRule(rule);
+        if (rule.event === "review_requested") await pollReviewRule(rule);
+        else if (rule.event === "workflow_failed") await pollWorkflowRule(rule);
         else if (rule.event === "branch_updated") await pollBranchRule(rule);
         else if (rule.event === "pr_checks_failed") await pollFailingPrRule(rule);
       }
@@ -453,7 +487,7 @@ export function createEngine(deps) {
         requested = await reviewStillRequested(github, { repo: item.repo, number: item.number }, login, settings);
         if (requested === undefined) {
           if (!searched.has(item.repo)) {
-            const one = await pollReviewRequests(github, reviewRules, settings, item.repo);
+            const one = await pollReviewRequests(github, reviewRules, settings, [`repo:${item.repo}`]);
             searched.set(item.repo, one.left === 0 ? new Set(one.candidates.map((c) => c.key)) : undefined);
           }
           requested = searched.get(item.repo)?.has(item.key);
@@ -498,9 +532,11 @@ export function createEngine(deps) {
   function pruneWatches(rules) {
     const ids = new Set(rules.flatMap(watchIds));
     for (const id of Object.keys(state.watches)) if (!ids.has(id)) delete state.watches[id];
-    resolve("missing:", new Set([...ids].map((id) => `missing:${id}`)));
+    const reviewRepos = rules.filter((rule) => rule.event === "review_requested").flatMap((rule) => rule.repos.map((repo) => reviewRepoId(rule, repo)));
+    resolve("missing:", new Set([...[...ids].map((id) => `missing:${id}`), ...reviewRepos]));
     failing.clear();
     failingNow.clear();
+    unseen.clear();
     queue.clear();
     nextPoll.review = 0;
     nextPoll.other = 0;

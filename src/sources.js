@@ -34,27 +34,57 @@ export function parsePrUrl(value) {
 /** @param {string} q */
 const search = (q) => `/search/issues?q=${encodeURIComponent(q)}&sort=updated&order=asc&per_page=100`;
 
+/** One search query stays well below what a request line may hold. */
+const MAX_SCOPE_LENGTH = 1500;
+
+/**
+ * The owners and repositories that review rules name, as search qualifiers, in as few
+ * groups as fit. GitHub returns what matches any qualifier of a group. Without them, review
+ * requests in repositories that no rule covers would fill the one page that is read.
+ *
+ * @param {Rule[]} rules @param {Set<string>} [skip] repositories that are known not to be there:
+ *   a search that names only such ones is refused by GitHub
+ * @returns {string[]}
+ */
+export function reviewScopes(rules, skip = new Set()) {
+  const repos = new Set(rules.flatMap((rule) => rule.repos).filter((repo) => !skip.has(repo)));
+  const owners = new Set([...repos].filter((repo) => repo.endsWith("/*")).map((repo) => repo.slice(0, -2)));
+  const qualifiers = [
+    ...[...owners].map((owner) => `user:${owner}`),
+    // A repository under an owner that is searched as a whole needs no entry of its own.
+    ...[...repos].filter((repo) => !repo.endsWith("/*") && !owners.has(repo.slice(0, repo.indexOf("/")))).map((repo) => `repo:${repo}`),
+  ];
+  /** @type {string[]} */ const groups = [];
+  for (const qualifier of qualifiers) {
+    const last = groups.at(-1);
+    if (last !== undefined && last.length + 1 + qualifier.length <= MAX_SCOPE_LENGTH) groups[groups.length - 1] = `${last} ${qualifier}`;
+    else groups.push(qualifier);
+  }
+  return groups;
+}
+
 /**
  * Open pull requests that wait for this account's review. The list is the queue: a pull
  * request leaves it when the review is submitted. The first rule that covers the
  * repository takes the request.
  *
  * GitHub's search treats internal repositories as a visibility of their own, so they get
- * their own query when the host allows them. With `repo`, only that repository is asked
- * for: the way to find out whether a request is gone or has only moved off the first page.
+ * their own query when the host allows them. Only the owners and repositories that the
+ * rules name are searched: `scopes` holds them, see `reviewScopes`. A single `repo:` scope
+ * asks for one repository, the way to find out whether a request through a team is gone.
  *
  * @param {import("./github.js").GitHub} github @param {Rule[]} rules
- * @param {{ includeTeamRequests: boolean, includeInternalRepos: boolean }} settings @param {string} [repo]
+ * @param {{ includeTeamRequests: boolean, includeInternalRepos: boolean }} settings @param {string[]} scopes
  * @returns {Promise<{ candidates: Candidate[], read: number, left: number }>} `read` counts the
  *   open requests on the pages that were read, `left` the ones that did not fit on them
  */
-export async function pollReviewRequests(github, rules, settings, repo) {
+export async function pollReviewRequests(github, rules, settings, scopes) {
   const who = settings.includeTeamRequests ? "review-requested:@me" : "user-review-requested:@me";
   /** @type {Map<string, Candidate>} */ const found = new Map();
   let read = 0;
   let left = 0;
-  for (const visibility of settings.includeInternalRepos ? ["private", "internal"] : ["private"]) {
-    const body = await github.get(search(`is:pr is:open is:${visibility} ${who}${repo ? ` repo:${repo}` : ""}`));
+  for (const visibility of settings.includeInternalRepos ? ["private", "internal"] : ["private"]) for (const scope of scopes) {
+    const body = await github.get(search(`is:pr is:open is:${visibility} ${who} ${scope}`));
     if (!Array.isArray(body?.items)) throw new GitHubError("GitHub search returned no list", 200);
     // An incomplete list leaves requests out, and a request that is gone means "reviewed".
     if (body.incomplete_results === true) throw new GitHubError("GitHub search returned an incomplete list", 200);

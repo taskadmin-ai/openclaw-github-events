@@ -52,6 +52,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
+- GitHub's search returns what is in any of several `repo:` and `user:` qualifiers, and `user:` works for an organization too. A name it cannot find is left out without a word, and a search that names only such ones is refused with a 422. So a search can never tell you that a repository is missing: ask for the repository.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.
