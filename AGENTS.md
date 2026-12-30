@@ -89,6 +89,6 @@ Run them on the Node version in `.nvmrc`. CI and the release workflow read that 
     npm run check-example
     npm run typecheck
 
-`npm run typecheck` needs the OpenClaw SDK types in `.openclaw-sdk/`. `.github/workflows/ci.yml` shows how to get them. CI runs all of this against the oldest supported OpenClaw version and the latest one.
+`npm run typecheck` needs the OpenClaw SDK types in `.openclaw-sdk/`. `.github/workflows/ci.yml` shows how to get them. CI runs all of this against the oldest supported OpenClaw version and the latest one. It also runs the tests and the example check on Node 24.16.0, the exact lower bound of `engines` and the oldest Node that OpenClaw 2026.12.18 runs on. When you change `engines`, change that job with it.
 
 The tests use a simulated GitHub in `test/helpers.js`. For a real try, use a private repository of your own and a rule on a temporary branch, then remove both.
