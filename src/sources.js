@@ -24,12 +24,14 @@ const CHECKS_RETRY_MS = 60 * 60 * 1000;
  * }} Candidate
  */
 
-/** `{ repo, number, url }` for a well-formed pull request URL, otherwise undefined. */
+/** `{ repo, number, url }` for a well-formed pull request URL, otherwise undefined. @param {unknown} value */
 export function parsePrUrl(value) {
-  const m = typeof value === "string" ? PR_URL.exec(value) : null;
+  if (typeof value !== "string") return undefined;
+  const m = PR_URL.exec(value);
   return m ? { repo: `${m[1]}/${m[2]}`.toLowerCase(), number: Number(m[3]), url: value } : undefined;
 }
 
+/** @param {string} q */
 const search = (q) => `/search/issues?q=${encodeURIComponent(q)}&sort=updated&order=asc&per_page=100`;
 
 /**
@@ -91,7 +93,7 @@ export async function whoAmI(github) {
  * @returns {Promise<boolean | undefined>}
  */
 export async function reviewStillRequested(github, { repo, number }, login, settings) {
-  let pr;
+  /** @type {any} */ let pr;
   try {
     pr = await github.get(`/repos/${repo}/pulls/${number}`);
   } catch (err) {
@@ -100,7 +102,7 @@ export async function reviewStillRequested(github, { repo, number }, login, sett
   }
   if (pr?.state === "closed") return false;
   if (pr?.state !== "open" || !Array.isArray(pr.requested_reviewers)) throw new GitHubError("GitHub returned no pull request", 200);
-  if (pr.requested_reviewers.some((u) => String(u?.login).toLowerCase() === login)) return true;
+  if (pr.requested_reviewers.some((/** @type {any} */ u) => String(u?.login).toLowerCase() === login)) return true;
   const teams = Array.isArray(pr.requested_teams) ? pr.requested_teams.length : 0;
   return settings.includeTeamRequests && teams > 0 ? undefined : false;
 }
@@ -119,8 +121,9 @@ export function createCheckReader(github, now = Date.now) {
   /** @type {Map<string, number>} Repositories whose check runs were refused, and when to ask again. */
   const refusedUntil = new Map();
 
+  /** @param {string} repo @param {string} sha */
   async function checkRuns(repo, sha) {
-    const all = [];
+    /** @type {any[]} */ const all = [];
     for (let page = 1; page <= CHECK_PAGES; page += 1) {
       const body = await github.poll(`/repos/${repo}/commits/${sha}/check-runs?per_page=100${page > 1 ? `&page=${page}` : ""}`);
       const runs = Array.isArray(body?.check_runs) ? body.check_runs : [];
@@ -133,6 +136,7 @@ export function createCheckReader(github, now = Date.now) {
     }));
   }
 
+  /** @param {string} repo @param {string} sha */
   async function workflowRuns(repo, sha) {
     const body = await github.poll(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
     const latest = new Map(); // newest first, so the first one of each workflow and trigger counts
@@ -147,6 +151,7 @@ export function createCheckReader(github, now = Date.now) {
     }));
   }
 
+  /** @param {string} repo @param {string} sha */
   return async function readChecks(repo, sha) {
     let checks;
     if ((refusedUntil.get(repo) ?? 0) <= now()) {
@@ -208,10 +213,11 @@ export async function pollFailingPullRequests(github, readChecks, rule, repo, { 
   return out;
 }
 
+/** @param {any} job one job of a workflow run, as GitHub returned it */
 const hasFailedStep = (job) =>
-  job?.conclusion === "failure" && (!job.steps?.length || job.steps.some((s) => s?.conclusion === "failure"));
+  job?.conclusion === "failure" && (!job.steps?.length || job.steps.some((/** @type {any} */ s) => s?.conclusion === "failure"));
 
-/** Whether a step of a workflow run failed. @param {import("./github.js").GitHub} github */
+/** Whether a step of a workflow run failed. @param {import("./github.js").GitHub} github @param {string} repo @param {string} runId */
 async function runReallyFailed(github, repo, runId) {
   for (let page = 1; page <= 3; page += 1) {
     const body = await github.get(`/repos/${repo}/actions/runs/${runId}/jobs?filter=latest&per_page=100&page=${page}`);
@@ -236,7 +242,7 @@ export async function keepRealFailures(github, candidate) {
     const links = candidate.links ?? [];
     if (links.length === 0 || links.length > 20 || links.includes("other")) return candidate;
     for (const link of links) {
-      const [kind, id] = link.split(":");
+      const [kind, id = ""] = link.split(":");
       if (kind === "run" ? await runReallyFailed(github, candidate.repo, id)
         : hasFailedStep(await github.get(`/repos/${candidate.repo}/actions/jobs/${id}`))) return candidate;
     }
@@ -245,10 +251,10 @@ export async function keepRealFailures(github, candidate) {
   if (candidate.event !== "workflow_failed") return candidate;
   const real = [];
   for (const revision of candidate.covers ?? [candidate.revision]) {
-    const runId = revision.split(":")[0];
+    const runId = revision.split(":")[0] ?? "";
     if (await runReallyFailed(github, candidate.repo, runId)) real.push(`https://github.com/${candidate.repo}/actions/runs/${runId}`);
   }
-  return real.length ? { ...candidate, url: real[real.length - 1], links: real.slice(-5) } : undefined;
+  return real.length ? { ...candidate, url: real.at(-1) ?? candidate.url, links: real.slice(-5) } : undefined;
 }
 
 /**
@@ -262,7 +268,7 @@ export async function pollWorkflow(github, { repo, workflow, branch }) {
     `/repos/${repo}/actions/workflows/${workflow}/runs?branch=${encodeURIComponent(branch)}` +
       "&status=failure&exclude_pull_requests=true&per_page=30",
   );
-  const runs = Array.isArray(body?.workflow_runs) ? body.workflow_runs : [];
+  /** @type {any[]} */ const runs = Array.isArray(body?.workflow_runs) ? body.workflow_runs : [];
   return runs
     .filter((r) => Number.isSafeInteger(r?.id) && Number.isInteger(r.run_attempt) && r.head_branch === branch &&
       !String(r.event).startsWith("pull_request") && String(r.head_repository?.full_name).toLowerCase() === repo)
@@ -274,7 +280,7 @@ export async function pollWorkflow(github, { repo, workflow, branch }) {
     .reverse();
 }
 
-/** The commit a branch points at. @param {import("./github.js").GitHub} github */
+/** The commit a branch points at. @param {import("./github.js").GitHub} github @param {{ repo: string, branch: string }} watch */
 export async function pollBranch(github, { repo, branch }) {
   const body = await github.poll(`/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);
   const sha = body?.object?.sha;

@@ -18,7 +18,7 @@ if (source === undefined) {
   process.exit(1);
 }
 // Without an allowlist every owner in the file counts as allowed. The host still has its own.
-const owners = [...source.matchAll(/([A-Za-z0-9-]+)\/[A-Za-z0-9._*-]+/g)].map((m) => m[1].toLowerCase());
+const owners = [...source.matchAll(/([A-Za-z0-9-]+)\/[A-Za-z0-9._*-]+/g)].map((m) => (m[1] ?? "").toLowerCase());
 const { fatal, rules, problems } = parseRules(source, allowed.length ? allowed.map((a) => a.toLowerCase()) : owners);
 if (fatal) console.error(`${file}: ${fatal}`);
 for (const p of problems) console.error(`${file}: ${p.rule ?? "rule"}: ${p.text}`);

@@ -1,16 +1,18 @@
 // Host settings: the limits an operator sets in the Gateway config.
 
+/** @param {unknown} value @param {number} fallback @param {number} min */
 function int(value, fallback, min) {
   const n = Number(value);
   return Number.isInteger(n) && n >= min ? n : fallback;
 }
 
+/** @param {unknown} value @returns {string | undefined} */
 function text(value) {
   // An unresolved SecretRef arrives as an object, an unresolved ${VAR} keeps its braces.
   return typeof value === "string" && value.trim() !== "" && !value.includes("${") ? value.trim() : undefined;
 }
 
-/** Runs per rule and day unless the host sets one number for every event. */
+/** Runs per rule and day unless the host sets one number for every event. @type {Record<string, number>} */
 const DAILY_DEFAULTS = { review_requested: 100, workflow_failed: 25, pr_checks_failed: 25, branch_updated: 25 };
 
 /** @param {any} raw @param {Record<string, string | undefined>} env */
@@ -19,7 +21,7 @@ export function resolveSettings(raw = {}, env = {}) {
   return {
     rulesFile: text(raw.rulesFile),
     allowedRepos: Array.isArray(raw.allowedRepos)
-      ? raw.allowedRepos.map((r) => (typeof r === "string" ? r.trim().toLowerCase() : "")).filter(Boolean)
+      ? raw.allowedRepos.map((/** @type {unknown} */ r) => (typeof r === "string" ? r.trim().toLowerCase() : "")).filter(Boolean)
       : [],
     includeInternalRepos: raw.includeInternalRepos === true,
     requireCommittedRules: raw.requireCommittedRules !== false,
@@ -44,6 +46,7 @@ export function resolveSettings(raw = {}, env = {}) {
 
 /** @typedef {ReturnType<typeof resolveSettings>} Settings */
 
+/** @param {string} value */
 function parseModelRef(value) {
   const slash = value.indexOf("/");
   if (slash < 1 || slash === value.length - 1 || /\s/.test(value)) return undefined;

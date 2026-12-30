@@ -1,12 +1,68 @@
 // The engine: decides what starts, when it counts as finished, and what is announced.
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
-import { count, followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
+import { count, errorText, followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain, plural } from "./messages.js";
 import { ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
   reviewStillRequested, whoAmI,
 } from "./sources.js";
+
+/**
+ * @typedef {import("./rules.js").Rule} Rule
+ * @typedef {import("./rules.js").ReportTo} ReportTo
+ * @typedef {import("./rules.js").Problem} Problem
+ * @typedef {import("./sources.js").Candidate} Candidate
+ * @typedef {Rule["event"]} EventName
+ */
+
+/**
+ * The thread a piece of work reports in: the opening message the plugin posted.
+ * @typedef {{ raw: string, channel: string, target: string, messageId: string }} Thread
+ */
+
+/**
+ * One piece of work as it is saved: a review request, a failing pull request, a workflow on
+ * a branch, or a branch. `round` counts the runs it has had, `attempt` the tries of the
+ * current run. `handled` is the revision the last run was for, `skipped` a failure that was
+ * looked at and found to be none.
+ *
+ * @typedef {{
+ *   key: string, event: EventName, rule: string, repo: string, label: string, url: string, revision: string,
+ *   status: "active" | "retry" | "stuck" | "done", round: number, attempt: number,
+ *   doneAt?: number, seenAt?: number, startedAt?: number, endedAt?: number, outcome?: "ok" | "error",
+ *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
+ *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
+ *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean,
+ *   startFailures?: number, notBefore?: number,
+ * }} Item
+ */
+
+/**
+ * A limit or failure to announce. `sent` and `commented` say where it has arrived.
+ * @typedef {{ repo: string, number: number, body: string, marker: string }} NoticeComment
+ * @typedef {{ text: string, log?: string, reportTo?: ReportTo, comment?: NoticeComment }} NewNotice
+ * @typedef {NewNotice & { at: number, seenAt: number, tries: number, nextTry: number, sent: boolean, commented: boolean }} Notice
+ */
+
+/**
+ * What is remembered about one watched workflow, branch or repository.
+ * @typedef {{ since: number, handled: string[], head?: string, baseline?: Record<string, string> }} Watch
+ */
+
+/**
+ * Everything in the state file.
+ * @typedef {{
+ *   version: 1, lastPollAt: number, watches: Record<string, Watch>, items: Record<string, Item>,
+ *   waiting: Record<string, number>, notices: Record<string, Notice>,
+ *   days: { date: string, runs: Record<string, number> },
+ * }} State
+ */
+
+/**
+ * @typedef {{ since: number, until: number, reason: string, rule: Rule }} Failing a GitHub call that fails at the moment
+ * @typedef {{ reportTo?: ReportTo, rules: Rule[], problems: Problem[], changed: boolean, unreadable?: string }} LoadedRules
+ */
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -16,12 +72,15 @@ const OUTAGE_NOTICE_MS = 10 * MINUTE;
 /** A run that still works after this many job timeouts is given up on. */
 const STILL_RUNNING_FACTOR = 3;
 const HANDLED_KEPT = 200;
+/** @type {Record<EventName, number>} */
 const PRIORITY = { branch_updated: 0, review_requested: 1, workflow_failed: 2, pr_checks_failed: 3 };
 
+/** @param {number} ms */
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** @param {EventName} event */
 const isCi = (event) => event === "workflow_failed" || event === "pr_checks_failed";
 
-/** @returns {any} */
+/** @returns {State} */
 export function emptyState() {
   return { version: 1, lastPollAt: 0, watches: {}, items: {}, waiting: {}, notices: {}, days: { date: "", runs: {} } };
 }
@@ -29,10 +88,10 @@ export function emptyState() {
 /**
  * @param {{
  *   settings: import("./settings.js").Settings,
- *   rulesStore: { refresh(): Promise<any> },
+ *   rulesStore: { refresh(): Promise<LoadedRules> },
  *   github: import("./github.js").GitHub,
  *   isPrivate: (repo: string) => Promise<boolean>,
- *   store: { load(): Promise<any>, save(state: any): Promise<void> },
+ *   store: { load(): Promise<Partial<State>>, save(state: State): Promise<void> },
  *   send: (message: { channel: string, target: string, text: string, threadId?: string }) => Promise<{ messageId: string }>,
  *   sessionKeyFor: (reportTo: { channel: string, id: string }, messageId: string) => string,
  *   startRun: (run: { sessionKey: string, message: string, idempotencyKey: string }) => Promise<{ runId?: string }>,
@@ -45,22 +104,23 @@ export function emptyState() {
 export function createEngine(deps) {
   const { settings, github, logger, now = Date.now } = deps;
   const readChecks = createCheckReader(github, now);
-  /** @type {any} */ let state;
-  /** @type {Map<string, import("./sources.js").Candidate>} */
+  /** Loaded on the first pass, before anything reads it. @type {State} */ let state;
+  /** @type {Map<string, Candidate>} */
   const queue = new Map();
   const nextPoll = { review: 0, other: 0 };
-  /** GitHub calls that fail at the moment, and since when. */
+  /** GitHub calls that fail at the moment, and since when. @type {Map<string, Failing>} */
   const failing = new Map();
-  /** Work that could not start is left alone until then. */
+  /** Work that could not start is left alone until then. @type {Map<string, number>} */
   const holdUntil = new Map();
-  /** Why it could not start, by the same key. Gone as soon as the work starts or is no longer waiting. */
+  /** Why it could not start, by the same key. Gone as soon as the work starts or is no longer waiting. @type {Map<string, string>} */
   const startProblems = new Map();
-  /** The pull requests that failed in the last good poll, by rule and repository. */
+  /** The pull requests that failed in the last good poll, by rule and repository. @type {Map<string, Set<string>>} */
   const failingNow = new Map();
+  /** The open review requests of this pass, or undefined when they were not asked for. @type {Map<string, Candidate> | undefined} */
   let reviewList;
-  /** Review requests that are missing from a partial list, and that could not be asked for one by one. */
+  /** Review requests that are missing from a partial list, and that could not be asked for one by one. @type {Set<string>} */
   let reviewUnknown = new Set();
-  /** The login of the token's account, asked for once when it is first needed. */
+  /** The login of the token's account, asked for once when it is first needed. @type {string | undefined} */
   let me;
   let lastHealth = "";
 
@@ -68,6 +128,7 @@ export function createEngine(deps) {
 
   // ---- notices: every limit and failure is announced, each one once ----
 
+  /** @param {string} id @param {NewNotice} notice */
   function announce(id, notice) {
     const known = state.notices[id];
     if (known) {
@@ -78,36 +139,44 @@ export function createEngine(deps) {
     state.notices[id] = { ...notice, at: now(), seenAt: now(), tries: 0, nextTry: 0, sent: !notice.reportTo, commented: !notice.comment };
   }
 
-  /** Forget a condition that is over, so it is announced again when it comes back. */
+  /**
+   * Forget a condition that is over, so it is announced again when it comes back.
+   * @param {string} prefix @param {Set<string>} [except]
+   */
   function resolve(prefix, except = new Set()) {
     for (const id of Object.keys(state.notices)) {
       if (id.startsWith(prefix) && !except.has(id)) delete state.notices[id];
     }
   }
 
+  /** @param {Notice} notice */
   async function commentOnce(notice) {
+    if (!notice.comment) return;
     const { repo, number, body, marker } = notice.comment;
     const recent = await github.get(`/repos/${repo}/issues/${number}/comments?per_page=100&since=${new Date(notice.at - 60 * MINUTE).toISOString()}`);
-    if (Array.isArray(recent) && recent.some((c) => typeof c?.body === "string" && c.body.startsWith(marker))) return;
+    if (Array.isArray(recent) && recent.some((/** @type {any} */ c) => typeof c?.body === "string" && c.body.startsWith(marker))) return;
     await github.post(`/repos/${repo}/issues/${number}/comments`, { body });
   }
 
   async function flushNotices() {
-    const problems = [];
+    /** @type {string[]} */ const problems = [];
     for (const [id, notice] of Object.entries(state.notices)) {
       if (notice.sent && notice.commented) continue;
       if (now() >= notice.nextTry) {
+        const { reportTo } = notice;
         // Tracked apart, so a failure in one place does not repeat the message in the other.
-        for (const [flag, act] of /** @type {const} */ ([
-          ["sent", () => deps.send({ channel: notice.reportTo.channel, target: `channel:${notice.reportTo.id}`, text: notice.text })],
+        /** @type {Array<["sent" | "commented", () => Promise<unknown>]>} */
+        const places = [
+          ["sent", async () => reportTo && deps.send({ channel: reportTo.channel, target: `channel:${reportTo.id}`, text: notice.text })],
           ["commented", () => commentOnce(notice)],
-        ])) {
+        ];
+        for (const [flag, act] of places) {
           if (notice[flag]) continue;
           try {
             await act();
             notice[flag] = true;
           } catch (err) {
-            logger.warn(`github-events: could not ${flag === "sent" ? "post" : "comment"} notice ${id}: ${err?.message ?? err}`);
+            logger.warn(`github-events: could not ${flag === "sent" ? "post" : "comment"} notice ${id}: ${errorText(err)}`);
           }
           await save();
         }
@@ -119,7 +188,10 @@ export function createEngine(deps) {
     return problems;
   }
 
-  /** A limit or failure on one piece of work. On a pull request it is commented there too. */
+  /**
+   * A limit or failure on one piece of work. On a pull request it is commented there too.
+   * @param {string} id @param {Item} item @param {Rule | undefined} rule @param {string} reason @param {string} [title]
+   */
   function pauseItem(id, item, rule, reason, title) {
     const marker = `<!-- openclaw-github-events ${id} -->`;
     announce(id, {
@@ -137,12 +209,17 @@ export function createEngine(deps) {
 
   // ---- polling ----
 
-  /** Run one GitHub poll. A failure leaves everything as it was. */
+  /**
+   * Run one GitHub poll. A failure leaves everything as it was.
+   * @template T
+   * @param {string} kind @param {Rule} rule @param {() => Promise<T>} work
+   * @returns {Promise<{ ok: true, value: T } | { ok: false }>}
+   */
   async function attempt(kind, rule, work) {
     try {
       const value = await work();
       failing.delete(kind);
-      return { value };
+      return { ok: true, value };
     } catch (err) {
       const limited = err instanceof RateLimited;
       failing.set(kind, {
@@ -152,14 +229,14 @@ export function createEngine(deps) {
           : err.status >= 300 && err.status < 400 ? "a repository was renamed or moved, so its rule needs the new name"
           : `HTTP ${err.status}`,
       });
-      logger.warn(`github-events: poll failed (${kind}), nothing changed: ${err?.message ?? err}`);
-      return { error: err };
+      logger.warn(`github-events: poll failed (${kind}), nothing changed: ${errorText(err)}`);
+      return { ok: false };
     }
   }
 
   /** One message per channel and cause, however many rules an outage touches. */
   function reportOutages() {
-    const groups = new Map();
+    /** @type {Map<string, Failing & { names: Set<string> }>} */ const groups = new Map();
     for (const f of failing.values()) {
       if (now() - f.since < OUTAGE_NOTICE_MS && f.until - now() < OUTAGE_NOTICE_MS) continue;
       const id = `github:${f.rule.reportTo.raw}:${f.reason}`;
@@ -176,27 +253,29 @@ export function createEngine(deps) {
     resolve("github:", new Set(groups.keys()));
   }
 
-  /** The state of one watched thing. `fresh` is true the first time a rule sees it. */
+  /** The state of one watched thing. `fresh` is true the first time a rule sees it. @param {string} id */
   function watchFor(id) {
     const fresh = !state.watches[id];
     const watch = (state.watches[id] ??= { since: now(), handled: [] });
     return { watch, fresh };
   }
 
+  /** @param {Candidate} candidate */
   function queueCandidate(candidate) {
     queue.set(candidate.key, candidate);
   }
 
-  /** GitHub still shows this piece of work, so its rounds and limits are kept. Stamped hourly at most. */
+  /** GitHub still shows this piece of work, so its rounds and limits are kept. Stamped hourly at most. @param {string} key */
   function touch(key) {
     const item = state.items[key];
     if (item && now() - (item.seenAt ?? 0) >= HOUR) item.seenAt = now();
   }
 
+  /** @param {Rule} rule */
   async function pollWorkflowRule(rule) {
     for (const repo of rule.repos) for (const workflow of rule.workflows) for (const branch of rule.branches) {
       const id = `workflow_failed:${rule.name}:${repo}:${workflow}:${branch}`;
-      const { value: runs, error } = await attempt(id, rule, async () => {
+      const polled = await attempt(id, rule, async () => {
         try {
           return await pollWorkflow(github, { repo, workflow, branch });
         } catch (err) {
@@ -204,7 +283,8 @@ export function createEngine(deps) {
           throw err;
         }
       });
-      if (error) continue;
+      if (!polled.ok) continue;
+      const runs = polled.value;
       const missing = `missing:${id}`;
       if (runs === null) {
         announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `${plain(workflow)} does not exist in ${plain(repo)}, or I can't see that repository. Check the rule.` }) });
@@ -213,11 +293,11 @@ export function createEngine(deps) {
       delete state.notices[missing];
       const { watch } = watchFor(id);
       const open = runs.filter((r) => r.finishedAt > watch.since && !watch.handled.includes(r.revision));
-      if (open.length === 0) {
+      const latest = open.at(-1);
+      if (!latest) {
         queue.delete(id);
         continue;
       }
-      const latest = open[open.length - 1];
       queueCandidate({
         key: id, event: "workflow_failed", rule, repo, revision: latest.revision, url: latest.url,
         label: `${repo} ${workflow}`, links: open.slice(-5).map((r) => r.url),
@@ -227,10 +307,11 @@ export function createEngine(deps) {
     }
   }
 
+  /** @param {Rule} rule */
   async function pollBranchRule(rule) {
     for (const repo of rule.repos) for (const branch of rule.branches) {
       const id = `branch_updated:${rule.name}:${repo}:${branch}`;
-      const { value: sha, error } = await attempt(id, rule, async () => {
+      const polled = await attempt(id, rule, async () => {
         try {
           return await pollBranch(github, { repo, branch });
         } catch (err) {
@@ -238,7 +319,8 @@ export function createEngine(deps) {
           throw err;
         }
       });
-      if (error) continue;
+      if (!polled.ok) continue;
+      const sha = polled.value;
       const missing = `missing:${id}`;
       if (sha === null) {
         announce(missing, { reportTo: rule.reportTo, text: pauseMessage({ rule: rule.name, title: "Nothing to watch", reason: `The branch ${plain(branch)} does not exist in ${plain(repo)}, or I can't see that repository. Check the rule.` }) });
@@ -259,23 +341,25 @@ export function createEngine(deps) {
     }
   }
 
+  /** @param {Rule} rule */
   async function pollFailingPrRule(rule) {
     for (const repo of rule.repos) {
       const id = `pr_checks_failed:${rule.name}:${repo}`;
-      const { value: failing, error } = await attempt(id, rule, () =>
+      const polled = await attempt(id, rule, () =>
         pollFailingPullRequests(github, readChecks, rule, repo, { now: now(), waiting: state.waiting }));
-      if (error) continue;
-      const seen = new Set(failing.map((c) => c.key));
+      if (!polled.ok) continue;
+      const seen = new Set(polled.value.map((c) => c.key));
       failingNow.set(id, seen);
       for (const key of queue.keys()) if (key.startsWith(`${id}#`) && !seen.has(key)) queue.delete(key);
-      queueFailing(rule, failing, watchFor(failingPrWatchId(rule, repo)));
+      queueFailing(rule, polled.value, watchFor(failingPrWatchId(rule, repo)));
     }
   }
 
-  function queueFailing(rule, failing, { watch, fresh }) {
+  /** @param {Rule} rule @param {Candidate[]} failed @param {{ watch: Watch, fresh: boolean }} watched */
+  function queueFailing(rule, failed, { watch, fresh }) {
     // Pull requests that already failed when the rule went live are left alone until they change.
-    if (fresh) watch.baseline = Object.fromEntries(failing.map((c) => [c.key, c.revision]));
-    for (const c of failing) {
+    if (fresh) watch.baseline = Object.fromEntries(failed.map((c) => [c.key, c.revision]));
+    for (const c of failed) {
       touch(c.key);
       if (watch.baseline?.[c.key] === c.revision) continue;
       const item = state.items[c.key];
@@ -289,33 +373,38 @@ export function createEngine(deps) {
     }
   }
 
-  /** Names what failed on a commit. A rerun on the same commit gives another name. */
+  /** Names what failed on a commit. A rerun on the same commit gives another name. @param {Candidate} c */
   const failureId = (c) => `${c.revision} ${[...(c.links ?? [])].sort().join(",")}`;
 
+  /** @param {Item} item @param {Rule} rule */
   function announceFixLimit(item, rule) {
     pauseItem(`fixes:${item.key}:${settings.maxFixAttempts}`, item, rule,
       `I've had ${count(settings.maxFixAttempts, "attempt")} at this pull request and its checks still fail.`);
   }
 
+  /** @param {Rule[]} rules */
   async function poll(rules) {
     const t = now();
     reviewList = undefined;
     const reviewRules = rules.filter((r) => r.event === "review_requested");
-    if (t >= nextPoll.review && reviewRules.length > 0) {
+    const firstReviewRule = reviewRules[0]; // problems with the list are reported to its channel
+    if (t >= nextPoll.review && firstReviewRule) {
       nextPoll.review = t + settings.reviewPollSeconds * 1000;
-      const { value } = await attempt("review_requested", reviewRules[0], () => pollReviewRequests(github, reviewRules, settings));
-      if (value) {
-        reviewList = new Map(value.candidates.map((c) => [c.key, c]));
+      const polled = await attempt("review_requested", firstReviewRule, () => pollReviewRequests(github, reviewRules, settings));
+      if (polled.ok) {
+        const { value } = polled;
+        reviewList = new Map(value.candidates.map((c) => /** @type {[string, Candidate]} */ ([c.key, c])));
         reviewUnknown = new Set();
-        if (value.left > 0) await findOffPage(reviewRules);
+        if (value.left > 0) await findOffPage(reviewRules, reviewList);
         for (const key of queue.keys()) if (key.startsWith("review_requested:")) queue.delete(key);
         for (const c of value.candidates) {
           touch(c.key);
-          if (!["active", "stuck"].includes(state.items[c.key]?.status)) queueCandidate(c);
+          const status = state.items[c.key]?.status;
+          if (status !== "active" && status !== "stuck") queueCandidate(c);
         }
         if (value.left > 0) {
           announce("reviews:more", {
-            reportTo: reviewRules[0].reportTo,
+            reportTo: firstReviewRule.reportTo,
             text: pauseMessage({
               title: "Too many open review requests",
               reason: `GitHub lists ${count(value.read + value.left, "open review request")} for my account. I can look at ${value.read} at a time, starting with what has gone longest without an update.`,
@@ -343,16 +432,19 @@ export function createEngine(deps) {
    * which gives an answer however many other requests are open. Only when a team is
    * requested does the search have to say, for that one repository, whether it is one of the
    * account's teams. Whatever cannot be told is marked as unknown and stays as it is.
+   *
+   * @param {Rule[]} reviewRules @param {Map<string, Candidate>} list this pass's `reviewList`, which is added to
    */
-  async function findOffPage(reviewRules) {
+  async function findOffPage(reviewRules, list) {
     const open = Object.values(state.items).filter((i) =>
-      i.event === "review_requested" && ["active", "stuck", "retry"].includes(i.status) && !reviewList.has(i.key));
+      i.event === "review_requested" && ["active", "stuck", "retry"].includes(i.status) && !list.has(i.key));
     /** @type {Map<string, Set<string> | undefined>} */ const searched = new Map();
     for (const item of open) {
-      let requested; // true, false, or undefined when GitHub gives no answer
+      if (item.number === undefined) continue; // not a pull request, so there is nothing to ask for
+      /** @type {boolean | undefined} true, false, or undefined when GitHub gives no answer */ let requested;
       try {
-        me ??= await whoAmI(github);
-        requested = await reviewStillRequested(github, item, me, settings);
+        const login = (me ??= await whoAmI(github));
+        requested = await reviewStillRequested(github, { repo: item.repo, number: item.number }, login, settings);
         if (requested === undefined) {
           if (!searched.has(item.repo)) {
             const one = await pollReviewRequests(github, reviewRules, settings, item.repo);
@@ -361,12 +453,12 @@ export function createEngine(deps) {
           requested = searched.get(item.repo)?.has(item.key);
         }
       } catch (err) {
-        logger.warn(`github-events: could not ask about the review request on ${item.label}, nothing changed: ${err?.message ?? err}`);
+        logger.warn(`github-events: could not ask about the review request on ${item.label}, nothing changed: ${errorText(err)}`);
       }
       const rule = reviewRules.find((r) => ruleCoversRepo(r, item.repo));
       if (requested === undefined) reviewUnknown.add(item.key);
       else if (requested && rule) {
-        reviewList.set(item.key, {
+        list.set(item.key, {
           key: item.key, event: "review_requested", rule, repo: item.repo, number: item.number,
           url: item.url, label: item.label, revision: "requested",
         });
@@ -374,10 +466,10 @@ export function createEngine(deps) {
     }
   }
 
-  /** True when a fresh list shows that a review request is gone: reviewed, or withdrawn. */
-  const requestGone = (key) => Boolean(reviewList) && !reviewList.has(key) && !reviewUnknown.has(key);
+  /** True when a fresh list shows that a review request is gone: reviewed, or withdrawn. @param {string} key */
+  const requestGone = (key) => reviewList !== undefined && !reviewList.has(key) && !reviewUnknown.has(key);
 
-  /** Whether a rule, as it is now, still watches what an item is about. */
+  /** Whether a rule, as it is now, still watches what an item is about. @param {Rule} rule @param {Item} item */
   function stillCovers(rule, item) {
     if (rule.event !== item.event) return false;
     if (item.event === "review_requested") return ruleCoversRepo(rule, item.repo);
@@ -385,8 +477,10 @@ export function createEngine(deps) {
     return watchIds(rule).includes(item.key);
   }
 
+  /** @param {Rule} rule @param {string} repo */
   const failingPrWatchId = (rule, repo) => `pr_checks_failed:${rule.name}:${repo}:${[...rule.authors].sort().join(",")}`;
 
+  /** @param {Rule} rule @returns {string[]} */
   function watchIds(rule) {
     if (rule.event === "pr_checks_failed") return rule.repos.map((repo) => failingPrWatchId(rule, repo));
     const files = rule.event === "workflow_failed" ? rule.workflows : rule.event === "branch_updated" ? [undefined] : [];
@@ -394,7 +488,7 @@ export function createEngine(deps) {
       rule.branches.map((branch) => [rule.event, rule.name, repo, ...(file ? [file] : []), branch].join(":"))));
   }
 
-  /** After a change: forget what no rule watches any more, so a rule that returns starts afresh. */
+  /** After a change: forget what no rule watches any more, so a rule that returns starts afresh. @param {Rule[]} rules */
   function pruneWatches(rules) {
     const ids = new Set(rules.flatMap(watchIds));
     for (const id of Object.keys(state.watches)) if (!ids.has(id)) delete state.watches[id];
@@ -408,6 +502,7 @@ export function createEngine(deps) {
 
   // ---- finishing ----
 
+  /** @param {Item} item */
   function markHandled(item) {
     item.handled = item.revision;
     if (item.event === "workflow_failed") {
@@ -419,6 +514,7 @@ export function createEngine(deps) {
     }
   }
 
+  /** @param {Item} item @param {{ gaveUp?: boolean }} [how] */
   async function finish(item, { gaveUp = false } = {}) {
     item.status = "done";
     item.doneAt = now();
@@ -430,6 +526,7 @@ export function createEngine(deps) {
     logger.info(`github-events: ${gaveUp ? "gave up on" : "done"} ${item.rule} ${item.label}`);
   }
 
+  /** @param {Item} item */
   async function clearMarker(item) {
     if (item.reactionId == null) return;
     try {
@@ -441,6 +538,7 @@ export function createEngine(deps) {
     }
   }
 
+  /** @param {Map<string, Rule>} ruleByName */
   async function settle(ruleByName) {
     for (const item of Object.values(state.items)) {
       if (item.status !== "active") continue;
@@ -450,9 +548,9 @@ export function createEngine(deps) {
         await finish(item);
         continue;
       }
-      if (item.outcome === undefined && item.runId) {
+      if (item.outcome === undefined && item.runId && item.sessionKey) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
-        const age = now() - item.startedAt;
+        const age = now() - (item.startedAt ?? now());
         const timeout = settings.jobTimeoutSeconds * 1000;
         if (status === "running" && age >= timeout * STILL_RUNNING_FACTOR) status = "error";
         if (status === "unknown" && age >= timeout) status = "error";
@@ -462,6 +560,7 @@ export function createEngine(deps) {
         }
       }
       if (item.outcome === undefined) continue;
+      const endedAt = item.endedAt ?? 0; // set together with the outcome
       if (!rule || !stillCovers(rule, item)) {
         // Its rule is gone or watches something else now, so there is nothing to retry or announce.
         await finish(item, { gaveUp: true });
@@ -471,7 +570,7 @@ export function createEngine(deps) {
         if (reviewList && reviewUnknown.has(item.key)) {
           // The run is over and GitHub does not say whether its review went through. Waiting
           // without an end would hold a slot without an end, so after a while a person is told.
-          if (now() - item.endedAt < settings.jobTimeoutSeconds * 1000) continue;
+          if (now() - endedAt < settings.jobTimeoutSeconds * 1000) continue;
           pauseItem(`unknown:${item.key}:round-${item.round}`, item, rule,
             "My run has ended, but GitHub does not tell me whether my review went through. I've stopped waiting for an answer.");
           item.status = "stuck";
@@ -479,7 +578,7 @@ export function createEngine(deps) {
           continue;
         }
         // GitHub's list can lag a submitted review. Only a fresh list after the wait counts.
-        if (!listed || now() - item.endedAt < settings.settleSeconds * 1000) continue;
+        if (!listed || now() - endedAt < settings.settleSeconds * 1000) continue;
       } else if (item.outcome === "ok") {
         await finish(item);
         continue;
@@ -514,6 +613,7 @@ export function createEngine(deps) {
     }
   }
 
+  /** @param {Item} item @param {Rule | undefined} rule */
   function announceReviewLimit(item, rule) {
     pauseItem(`rounds:${item.key}:${settings.maxReviewRounds}`, item, rule,
       `I've reached the limit of ${count(settings.maxReviewRounds, "review round")}, so new commits and review requests won't be reviewed.`);
@@ -521,6 +621,7 @@ export function createEngine(deps) {
 
   // ---- starting ----
 
+  /** @param {string} rule the rule's name */
   function runsToday(rule) {
     const today = dayOf(now());
     if (state.days.date !== today) {
@@ -530,17 +631,22 @@ export function createEngine(deps) {
     return state.days.runs[rule] ?? 0;
   }
 
-  /** The thread for this piece of work: the one it already has, or a new opening message. */
+  /**
+   * The thread for this piece of work: the one it already has, or a new opening message.
+   * @param {Candidate} candidate @param {Item | undefined} item @param {string} step
+   * @returns {Promise<{ thread: Thread, isNew: boolean }>}
+   */
   async function openThread(candidate, item, step) {
     const { rule } = candidate;
     const known = item?.thread?.raw === rule.reportTo.raw ? item.thread : undefined;
     const keeps = candidate.event === "workflow_failed" ? item?.threadDay === dayOf(now()) : candidate.event !== "branch_updated";
-    if (known && (item.openedFor === step || keeps)) return { thread: known, isNew: false };
+    if (known && (item?.openedFor === step || keeps)) return { thread: known, isNew: false };
     const target = `channel:${rule.reportTo.id}`;
     const { messageId } = await deps.send({ channel: rule.reportTo.channel, target, text: openingMessage(candidate) });
     return { thread: { raw: rule.reportTo.raw, channel: rule.reportTo.channel, target, messageId }, isNew: true };
   }
 
+  /** @param {Thread} thread @param {Candidate} candidate @param {number} round */
   async function followUp(thread, candidate, round) {
     const target = thread.channel === "discord" ? `channel:${thread.messageId}` : thread.target;
     try {
@@ -549,11 +655,11 @@ export function createEngine(deps) {
         ...(thread.channel === "discord" ? {} : { threadId: thread.messageId }),
       });
     } catch (err) {
-      logger.warn(`github-events: could not post the follow-up for ${candidate.label}: ${err?.message ?? err}`);
+      logger.warn(`github-events: could not post the follow-up for ${candidate.label}: ${errorText(err)}`);
     }
   }
 
-  /** @returns {Promise<boolean>} true when a run started */
+  /** @param {Candidate} found @returns {Promise<boolean>} true when a run started */
   async function start(found) {
     let candidate = found;
     const { rule } = candidate;
@@ -562,7 +668,7 @@ export function createEngine(deps) {
     const round = retry ? item.round : (item?.round ?? 0) + 1;
     const attemptNo = retry ? item.attempt + 1 : 1;
 
-    if (candidate.event === "review_requested" && !retry && round > settings.maxReviewRounds) {
+    if (item && candidate.event === "review_requested" && !retry && round > settings.maxReviewRounds) {
       announceReviewLimit(item, rule);
       queue.delete(candidate.key);
       return false;
@@ -590,7 +696,8 @@ export function createEngine(deps) {
     const real = retry ? candidate : await keepRealFailures(github, candidate);
     if (!real) {
       logger.info(`github-events: ignoring ${candidate.label} ${candidate.revision}: no step failed`);
-      const ignored = { ...(item ?? { round: 0, status: "done", doneAt: now() }), key: candidate.key, event: candidate.event, rule: rule.name, repo: candidate.repo, label: candidate.label, url: candidate.url, number: candidate.number, revision: candidate.revision, covers: candidate.covers };
+      /** @type {Item} */
+      const ignored = { ...(item ?? { round: 0, attempt: 0, status: "done", doneAt: now() }), key: candidate.key, event: candidate.event, rule: rule.name, repo: candidate.repo, label: candidate.label, url: candidate.url, number: candidate.number, revision: candidate.revision, covers: candidate.covers };
       if (candidate.event === "pr_checks_failed") {
         // Not the whole commit: a rerun on it that really fails is new work.
         ignored.skipped = failureId(candidate);
@@ -605,16 +712,17 @@ export function createEngine(deps) {
 
     const step = candidate.event === "review_requested" ? `round-${round}` : candidate.revision;
     const { thread, isNew } = await openThread(candidate, item, step);
-    const tellThread = !isNew && item.openedFor !== step;
+    const tellThread = !isNew && item?.openedFor !== step;
     const sessionKey = deps.sessionKeyFor({ channel: thread.channel, id: rule.reportTo.id }, thread.messageId);
     // Saved before the run starts: a crash here must not post a second opening message.
+    /** @type {Item} */
     const next = {
       ...item,
       key: candidate.key, event: candidate.event, rule: rule.name, reportTo: rule.reportTo, repo: candidate.repo,
       label: candidate.label, url: candidate.url, revision: candidate.revision, covers: candidate.covers, links: candidate.links,
       ...(candidate.workflow ? { workflow: candidate.workflow } : {}), ...(candidate.branch ? { branch: candidate.branch } : {}),
       ...(candidate.number ? { number: candidate.number } : {}),
-      thread, openedFor: step, threadDay: isNew ? dayOf(now()) : item.threadDay,
+      thread, openedFor: step, threadDay: isNew ? dayOf(now()) : item?.threadDay,
       status: item?.status ?? "done", doneAt: item?.doneAt ?? now(), round: item?.round ?? 0, attempt: item?.attempt ?? 0,
     };
     state.items[candidate.key] = next;
@@ -631,7 +739,7 @@ export function createEngine(deps) {
     } catch (err) {
       next.startFailures = (next.startFailures ?? 0) + 1;
       next.notBefore = now() + Math.min(30, 2 ** (next.startFailures - 1)) * MINUTE;
-      logger.warn(`github-events: could not start ${candidate.label}: ${err?.message ?? err}`);
+      logger.warn(`github-events: could not start ${candidate.label}: ${errorText(err)}`);
       if (next.startFailures >= 3) {
         announce(`start:${candidate.key}:${candidate.revision}`, {
           reportTo: rule.reportTo,
@@ -656,12 +764,13 @@ export function createEngine(deps) {
         const reaction = await github.post(`/repos/${candidate.repo}/issues/${candidate.number}/reactions`, { content: "eyes" });
         if (Number.isInteger(reaction?.id)) next.reactionId = reaction.id;
       } catch (err) {
-        logger.warn(`github-events: could not mark ${candidate.label} as picked up: ${err?.message ?? err}`);
+        logger.warn(`github-events: could not mark ${candidate.label} as picked up: ${errorText(err)}`);
       }
     }
     return true;
   }
 
+  /** @param {Map<string, Rule>} ruleByName */
   async function startWaiting(ruleByName) {
     const active = () => Object.values(state.items).filter((i) => i.status === "active");
     // Work to retry goes through the same door. A rule that is gone, or that no longer watches
@@ -720,8 +829,8 @@ export function createEngine(deps) {
       } catch (err) {
         // GitHub or the chat channel failed before anything started. Try again next time.
         holdUntil.set(candidate.key, now() + MINUTE);
-        startProblems.set(candidate.key, `${candidate.rule.name}: ${err?.message ?? err}`);
-        logger.warn(`github-events: ${candidate.label} has to wait: ${err?.message ?? err}`);
+        startProblems.set(candidate.key, `${candidate.rule.name}: ${errorText(err)}`);
+        logger.warn(`github-events: ${candidate.label} has to wait: ${errorText(err)}`);
         continue;
       }
       holdUntil.delete(candidate.key);
@@ -729,12 +838,13 @@ export function createEngine(deps) {
     }
   }
 
-  /** Lower goes first: quick branch work, reviews already in progress, people before bots. */
+  /** Lower goes first: quick branch work, reviews already in progress, people before bots. @param {Candidate} c */
   function rank(c) {
     const again = c.event === "review_requested" && state.items[c.key] ? 0 : 0.2;
     return PRIORITY[c.event] + (c.event === "review_requested" ? again + (c.fromBot ? 0.2 : 0) : 0);
   }
 
+  /** @param {LoadedRules} loaded */
   function reportRules(loaded) {
     if (loaded.unreadable) {
       announce("rules:file", {
@@ -747,7 +857,7 @@ export function createEngine(deps) {
     } else {
       resolve("rules:file");
     }
-    const current = new Set();
+    /** @type {Set<string>} */ const current = new Set();
     for (const p of loaded.problems) {
       const id = `${p.id}:${p.text}`;
       current.add(id);
@@ -775,7 +885,7 @@ export function createEngine(deps) {
       const loaded = await deps.rulesStore.refresh();
       reportRules(loaded);
       if (loaded.changed) pruneWatches(loaded.rules);
-      const ruleByName = new Map(loaded.rules.map((r) => [r.name, r]));
+      const ruleByName = new Map(loaded.rules.map((r) => /** @type {[string, Rule]} */ ([r.name, r])));
       await poll(loaded.rules);
       reportOutages();
       // For monitoring: the last pass without a failing GitHub call, to the minute.

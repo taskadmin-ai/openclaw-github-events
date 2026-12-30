@@ -3,6 +3,7 @@ import { sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-outbound";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { runPluginCommandWithTimeout } from "openclaw/plugin-sdk/run-command";
 import { createEngine } from "./src/engine.js";
+import { errorText } from "./src/messages.js";
 import { createGitHub, createPrivateCheck } from "./src/github.js";
 import { createRulesStore } from "./src/rules.js";
 import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
@@ -85,7 +86,7 @@ export default definePluginEntry({
             try {
               await engine.tick();
             } catch (err) {
-              ctx.logger.error(`${PLUGIN_ID}: ${err?.message ?? err}`);
+              ctx.logger.error(`${PLUGIN_ID}: ${errorText(err)}`);
               ctx.serviceHealth?.reportFailure(err instanceof Error ? err : new Error(String(err)));
             }
             await sleep();

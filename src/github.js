@@ -26,12 +26,16 @@ export class GitHubError extends Error {
   }
 }
 
+/** @param {Response} res */
 function missingPermission(res) {
   if (res.status !== 403) return undefined;
   const m = /^([a-z_]{2,40})=(read|write)/.exec(res.headers.get("x-accepted-github-permissions") ?? "");
-  return m ? `${m[1].replaceAll("_", " ")}: ${m[2]}` : undefined;
+  if (!m) return undefined;
+  const [, name = "", access = ""] = m;
+  return `${name.replaceAll("_", " ")}: ${access}`;
 }
 
+/** @param {string} path */
 const resourceFor = (path) => (path.startsWith("/search/") ? "search" : "core");
 
 /**
@@ -43,6 +47,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
   /** @type {Map<string, number>} */
   const blockedUntil = new Map();
 
+  /** @param {string} resource @param {Response} res */
   function noteLimits(resource, res) {
     const retryAfter = Number(res.headers.get("retry-after"));
     const remaining = res.headers.get("x-ratelimit-remaining");
@@ -82,7 +87,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
-      throw new GitHubError(`GitHub did not answer (${err?.name ?? "error"})`, 0);
+      throw new GitHubError(`GitHub did not answer (${err instanceof Error ? err.name : "error"})`, 0);
     }
     if (noteLimits(resource, res)) throw new RateLimited(blockedUntil.get(resource) ?? now() + 60_000);
     if (res.status === 304 && known) return known.body;
@@ -101,10 +106,13 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
   }
 
   return {
+    /** @param {string} path */
     get: (path) => request("GET", path),
-    /** A GET that costs nothing against the core limit while the answer is unchanged. */
+    /** A GET that costs nothing against the core limit while the answer is unchanged. @param {string} path */
     poll: (path) => request("GET", path, { conditional: true }),
+    /** @param {string} path @param {unknown} body */
     post: (path, body) => request("POST", path, { body }),
+    /** @param {string} path */
     delete: (path) => request("DELETE", path),
   };
 }
@@ -119,7 +127,9 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
  * @param {GitHub} github @param {{ allowInternal: boolean, now?: () => number, ttlMs?: number }} options
  */
 export function createPrivateCheck(github, { allowInternal, now = Date.now, ttlMs = 60_000 }) {
+  /** @type {Map<string, { ok: boolean, at: number }>} */
   const seen = new Map();
+  /** @param {string} repo @returns {Promise<boolean>} */
   return async function isPrivate(repo) {
     const hit = seen.get(repo);
     if (hit && now() - hit.at < ttlMs) return hit.ok;

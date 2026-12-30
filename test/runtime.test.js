@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { count, plain, plural } from "../src/messages.js";
+import { count, errorText, plain, plural } from "../src/messages.js";
 import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
 import { resolveModel, resolveSettings } from "../src/settings.js";
 
@@ -69,6 +69,15 @@ test("chat text is one line without pings, links or formatting", () => {
   assert.equal(plain("a\nb\u202e<@U1>"), "a b ‹@\u200bU1›");
   assert.equal([...plain("x".repeat(300))].length, 120);
   assert.equal(plain(undefined), "");
+});
+
+test("the text of an error is its message, whatever was thrown", () => {
+  assert.equal(errorText(new TypeError("no network")), "no network");
+  assert.equal(errorText({ message: "gateway refused" }), "gateway refused", "a plain object keeps its reason");
+  assert.equal(errorText("refused"), "refused");
+  assert.equal(errorText(undefined), "undefined");
+  assert.equal(errorText({ code: 7 }), "[object Object]");
+  assert.equal(errorText({ message: undefined, toString: () => "odd" }), "odd", "an empty message falls back to the value");
 });
 
 test("a number takes the word in the form that fits it", () => {
