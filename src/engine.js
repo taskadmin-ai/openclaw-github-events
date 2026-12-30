@@ -72,6 +72,11 @@ const OUTAGE_NOTICE_MS = 10 * MINUTE;
 /** A run that still works after this many job timeouts is given up on. */
 const STILL_RUNNING_FACTOR = 3;
 const HANDLED_KEPT = 200;
+/**
+ * GitHub's list of open review requests can lag behind a submitted review. A request that
+ * is still listed this long after its run has ended counts as not reviewed, and is retried.
+ */
+const SETTLE_MS = 2 * MINUTE;
 /** @type {Record<EventName, number>} */
 const PRIORITY = { branch_updated: 0, review_requested: 1, workflow_failed: 2, pr_checks_failed: 3 };
 
@@ -99,10 +104,11 @@ export function emptyState() {
  *   health: { failure(err: Error): void, ok(): void },
  *   logger: { info(m: string): void, warn(m: string): void, error(m: string): void },
  *   now?: () => number,
+ *   settleMs?: number,
  * }} deps
  */
 export function createEngine(deps) {
-  const { settings, github, logger, now = Date.now } = deps;
+  const { settings, github, logger, now = Date.now, settleMs = SETTLE_MS } = deps;
   const readChecks = createCheckReader(github, now);
   /** Loaded on the first pass, before anything reads it. @type {State} */ let state;
   /** @type {Map<string, Candidate>} */
@@ -578,7 +584,7 @@ export function createEngine(deps) {
           continue;
         }
         // GitHub's list can lag a submitted review. Only a fresh list after the wait counts.
-        if (!listed || now() - endedAt < settings.settleSeconds * 1000) continue;
+        if (!listed || now() - endedAt < settleMs) continue;
       } else if (item.outcome === "ok") {
         await finish(item);
         continue;

@@ -115,8 +115,6 @@ export function handoff(c, { round, attempt, thread, settings }) {
     );
     if (round >= settings.maxReviewRounds) {
       lines.push(`This is the last automatic round (limit ${settings.maxReviewRounds}). The rule's instructions decide the verdict. If anything blocking is still open, say in your review that a person needs to take over, and list what is open.`);
-    } else if (settings.stalledReviewRound > 0 && round >= settings.stalledReviewRound) {
-      lines.push("If the blocking findings from your last review are still open, do not request the same changes again: submit a comment review that says a person needs to decide, and why.");
     }
   } else if (c.event === "pr_checks_failed") {
     lines.push(`Checks failed on ${c.url} at commit ${c.revision} (run ${round} of ${settings.maxFixAttempts} for this pull request, attempt ${attempt}).`);

@@ -8,6 +8,8 @@ rules:
     repos: [acme/*]
     instructions: |
       Review the pull request for bugs, missing tests and security problems.
+      From round 4 on, if the blocking findings of your last review are still open, do not ask
+      for the same changes again. Say in your review that a person needs to decide, and why.
       Finish with one line in the thread: the verdict and a link to the review.
 
   - name: nightly-e2e

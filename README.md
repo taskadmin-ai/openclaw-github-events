@@ -92,6 +92,8 @@ That check catches a half-finished edit. It does not prove that a change was rev
 
 **`review_requested`** The agent submits a formal review. A new request on the same pull request is the next round, in the same thread. The first rule that covers the repository takes the request. Requests to a team are ignored unless the host allows them.
 
+The agent is told which round it is, so the instructions can use that. The example file tells it to hand over from round 4 on when its findings do not move, instead of asking for the same changes again.
+
 **`workflow_failed`** Counts only when a step really failed. GitHub also reports a failure when a runner is shut down, and those are skipped. Failures that arrive while the agent is busy are handed over together. One thread per workflow, branch and day. Runs started by a pull request are ignored.
 
 **`pr_checks_failed`** Waits until all checks have finished, or an hour if one never reports. Three runs per pull request, however many commits it gets. The count is kept for as long as the pull request stays open and failing. Drafts count too. Pull requests from forks are ignored.
@@ -201,11 +203,9 @@ When GitHub refuses a call because of a missing permission, the plugin names tha
 | `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. |
 | `agentId` | `main` | The agent that does the work. |
 | `model` | the agent's own | An alias or `provider/model`. Also needs `subagent: { allowModelOverride: true }` beside `config`. |
-| `stalledReviewRound` | 4 | From this round on, the agent hands over a pull request whose findings do not move. 0 turns it off. |
 | `reviewPollSeconds` | 30 | How often to look for review requests. Each look is one of GitHub's 30 searches a minute, or two with `includeInternalRepos`. |
 | `pollSeconds` | 60 | How often to look for everything else. |
 | `jobTimeoutSeconds` | 3600 | When a run that no longer answers counts as failed. One that still works gets three times as long. |
-| `settleSeconds` | 120 | How long GitHub's list may lag behind a submitted review. |
 | `reactOnPickup` | `true` | Keep an eyes reaction on a pull request while the agent works on it. |
 | `includeTeamRequests` | `false` | Also pick up review requests made to the agent's teams. |
 

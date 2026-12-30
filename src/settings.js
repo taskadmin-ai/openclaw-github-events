@@ -32,13 +32,11 @@ export function resolveSettings(raw = {}, env = {}) {
     /** @param {string} event */
     maxRunsPerDay: (event) => daily || DAILY_DEFAULTS[event] || 25,
     maxReviewRounds: int(raw.maxReviewRounds, 12, 1),
-    stalledReviewRound: int(raw.stalledReviewRound, 4, 0),
     maxFixAttempts: int(raw.maxFixAttempts, 3, 1),
     maxAttempts: int(raw.maxAttempts, 3, 1),
     reviewPollSeconds: int(raw.reviewPollSeconds, 30, 5),
     pollSeconds: int(raw.pollSeconds, 60, 15),
     jobTimeoutSeconds: int(raw.jobTimeoutSeconds, 3600, 60),
-    settleSeconds: int(raw.settleSeconds, 120, 0),
     reactOnPickup: raw.reactOnPickup !== false,
     includeTeamRequests: raw.includeTeamRequests === true,
   };
