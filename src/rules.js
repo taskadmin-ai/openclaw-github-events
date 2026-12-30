@@ -104,18 +104,18 @@ function stringList(value, pattern, field, example) {
  */
 function parseRule(raw, fallback, allowedRepos) {
   if (typeof raw.event !== "string" || !Object.hasOwn(EVENT_FIELDS, raw.event)) {
-    return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).join(", ")}` };
+    return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).map((name) => `\`${name}\``).join(", ")}` };
   }
   /** @type {keyof typeof EVENT_FIELDS} */ const event = raw.event;
   const extra = EVENT_FIELDS[event];
   const unknown = Object.keys(raw).find((k) => !COMMON_FIELDS.includes(k) && !(/** @type {string[]} */ (extra)).includes(k));
-  if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for ${raw.event}` };
+  if (unknown) return { error: `\`${String(unknown).replace(/[^\w-]/g, "?").slice(0, 40)}\` is not a setting for \`${raw.event}\`` };
 
   const repos = stringList(raw.repos, REPO, "repos", "acme/api");
   if (!repos.list) return { error: repos.error };
   for (const repo of repos.list) {
-    if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `${raw.event} needs exact repositories, not ${repo}` };
-    if (!isRepoAllowed(repo, allowedRepos)) return { error: `${repo} is not a repository this agent's host allows` };
+    if (raw.event !== "review_requested" && repo.endsWith("/*")) return { error: `\`${raw.event}\` needs exact repositories, not \`${repo}\`` };
+    if (!isRepoAllowed(repo, allowedRepos)) return { error: `\`${repo}\` is not a repository this agent's host allows` };
   }
 
   /** @type {{ workflows: string[], branches: string[], authors: string[] }} */
@@ -133,7 +133,7 @@ function parseRule(raw, fallback, allowedRepos) {
   // These apps open pull requests under a name that ends in "[bot]". Without it the rule
   // would load and never match anything.
   const app = lists.authors.find((author) => ["dependabot", "renovate", "github-actions"].includes(author.toLowerCase()));
-  if (app) return { error: `\`authors\` has ${app}, which opens no pull requests. The account is called ${app.toLowerCase()}[bot]` };
+  if (app) return { error: `\`authors\` has \`${app}\`, which opens no pull requests. The account is called \`${app.toLowerCase()}[bot]\`` };
 
   if (typeof raw.instructions !== "string" || raw.instructions.trim() === "") return { error: "`instructions` is missing" };
   if (raw.instructions.length > MAX_INSTRUCTIONS) return { error: `\`instructions\` is longer than ${MAX_INSTRUCTIONS} characters. Move the detail to a skill` };

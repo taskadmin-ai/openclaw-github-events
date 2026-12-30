@@ -247,7 +247,7 @@ test("a review rule for a repository that is not there, or is public, says so in
     for (let i = 0; i < 15; i += 1) await h.tick(); // well past the time after which GitHub trouble is announced
     assert.equal(h.started.length, 1, `${kind}: the good repository still works`);
     assert.equal(h.paused().length, 1, `${kind}: one notice, and no general GitHub problem on top`);
-    assert.match(h.paused()[0], /Nothing to watch\nacme\/gone does not exist, is not private, or I can't see it/);
+    assert.match(h.paused()[0], /Nothing to watch\n`acme\/gone` does not exist, is not private, or I can't see it/);
     assert.ok(!h.gh.calls.some((c) => c.includes("/search/issues") && c.includes("acme/gone") && h.gh.calls.indexOf(c) > 6), `${kind}: it is left out of the search once that is known`);
     h.gh.visibility["acme/gone"] = "private";
     h.gh.reviews = [{ n: 2, repo: "acme/gone" }]; // the first review is in, and the other repository has a request
@@ -446,7 +446,7 @@ test("workflow failures: nothing from before the rule, each attempt once, repeat
   await h.tick(); await h.tick();
   assert.equal(h.started.length, 1);
   assert.match(h.started[0].message, /actions\/runs\/2/);
-  assert.equal(h.texts()[0], "🔴 **[nightly]** [nightly.yml](<https://github.com/acme/web/actions/runs/2>) failed on main in acme/web");
+  assert.equal(h.texts()[0], "🔴 **[nightly]** [nightly.yml](<https://github.com/acme/web/actions/runs/2>) failed on `main` in acme/web");
   h.end(); await h.tick(); await h.tick();
   assert.equal(h.started.length, 1, "a handled run stays handled");
   h.gh.runs = [{ id: 2, attempt: 2, at: h.clock + 1 }, ...h.gh.runs.slice(1)];
@@ -501,7 +501,7 @@ test("a missing workflow is announced once, and again if it goes missing again",
   h.gh.missingWorkflow = true;
   await h.tick(); await h.tick();
   assert.equal(h.paused().length, 1);
-  assert.match(h.paused()[0], /Nothing to watch\nnightly.yml does not exist in acme\/web/);
+  assert.match(h.paused()[0], /Nothing to watch\n`nightly.yml` does not exist in `acme\/web`/);
   h.gh.missingWorkflow = false; await h.tick();
   h.gh.missingWorkflow = true; await h.tick();
   assert.equal(h.paused().length, 2);
@@ -1141,7 +1141,7 @@ test("a refused rule and an unusable file are announced once each, and again aft
   await h.tick(); await h.tick();
   assert.equal(h.started.length, 1, "the good rule runs");
   assert.equal(h.paused().length, 1);
-  assert.match(h.paused()[0], /\[other\]\*\* Rule refused\nelsewhere\/web is not a repository/);
+  assert.match(h.paused()[0], /\[other\]\*\* Rule refused\n`elsewhere\/web` is not a repository/);
   h.source = file(REVIEWS); await h.tick();
   h.source = file(REVIEWS, bad); await h.tick();
   assert.equal(h.paused().length, 2);

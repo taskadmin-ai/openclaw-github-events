@@ -16,7 +16,7 @@ An agent that starts by itself reads text written by others. The plugin decides 
 | The rules checkout makes the Gateway run a program | Git is only asked to look one object up. Commands that run what a checkout's config names, such as `git status`, are not used |
 | A rules file stops or slows the plugin | Only a regular file of up to 512 KiB is read, a wrong value refuses its rule and no other, and a refused file is parsed once |
 | Text in a title, branch or log steers the agent's task | The task holds only the rule's instructions, and links and IDs that match a strict pattern |
-| A title pings a whole channel or plants a link | GitHub text is reduced to one plain line before it is posted |
+| A title pings a whole channel or plants a link | GitHub text is reduced to one plain line before it is posted. Only a name made of ordinary characters is shown as inline code |
 | A fork looks like the repository | Workflow runs and failing pull requests from forks are ignored |
 | Endless loops or cost | Limits per pull request, per rule and day, and on runs at once |
 | Silence after a failure | The plugin announces every limit and failure itself |

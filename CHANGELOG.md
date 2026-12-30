@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.1.2
+
+- Branch names in the opening lines are inline code, so they stand out: `main` updated in acme/web. So are the names in a "Nothing to watch" or "Rule refused" message, which showed their backticks as plain characters before. Only an ordinary name gets this. A name with any other character in it is plain text as before, and so is every pull request title.
+
 ## 0.1.1
 
 - Stopping the plugin no longer takes over five seconds when a pass is running. Installing a new version, reloading the plugin or changing its config could fail with "plugin service stop timed out", and the Gateway then stayed on the old version. A pass that is asked to stop now ends within a moment: it reads nothing more from GitHub, starts nothing, saves and returns.

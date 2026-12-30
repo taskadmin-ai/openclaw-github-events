@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, symlink, unlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { count, errorText, plain, plural } from "../src/messages.js";
+import { code, count, errorText, marked, openingMessage, plain, plural } from "../src/messages.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createGitHub } from "../src/github.js";
 import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
@@ -205,6 +205,46 @@ test("the text of an error is its message, whatever was thrown", () => {
   assert.equal(errorText(undefined), "undefined");
   assert.equal(errorText({ code: 7 }), "[object Object]");
   assert.equal(errorText({ message: undefined, toString: () => "odd" }), "odd", "an empty message falls back to the value");
+});
+
+test("an ordinary name is inline code, and any other name stays plain text", () => {
+  for (const name of ["main", "release/2.x", "dependabot/npm_and_yarn/yaml-2.9.1", "nightly.yml", "acme/web", "acme/*", "dependabot[bot]", "maxInFlight"]) {
+    assert.equal(code(name), `\`${name}\``);
+  }
+  // A branch may be named almost anything. None of these may reach a chat app inside code or outside it.
+  for (const name of [
+    "<!channel>", "&lt;!here&gt;", "a`b", "`", "x @everyone", "@here", "[label](https://evil.example)", "https://evil.example/x",
+    "www.evil.example", "a|b", "**bold**", "a b", "тест", "[bot]", "a[bot]b", "x".repeat(101), "", "main\n<!channel>",
+  ]) {
+    const text = code(name);
+    assert.equal(text, plain(name), name);
+    assert.ok(!/[<>]|(?<!\\)`|&[#\w]|@\w|:\/\/|www\./.test(text), `${name} became ${text}`);
+  }
+  assert.equal(code(undefined), "");
+});
+
+test("a branch with an ordinary name stands out in the opening line, and a hostile one is defused", () => {
+  const candidate = (branch) => /** @type {any} */ ({
+    event: "branch_updated", branch, repo: "acme/web", url: "https://github.com/acme/web/compare/a...b", rule: { icon: "🔄", name: "docs" },
+  });
+  assert.equal(openingMessage(candidate("main")), "🔄 **[docs]** `main` [updated](<https://github.com/acme/web/compare/a...b>) in acme/web");
+  assert.equal(openingMessage(candidate("x`<!channel>`")), "🔄 **[docs]** x\\`‹!channel›\\` [updated](<https://github.com/acme/web/compare/a...b>) in acme/web");
+});
+
+test("the plugin's own sentence keeps its names in code, and nothing else in it is live", () => {
+  assert.equal(
+    marked("`authors` has `dependabot`, which opens no pull requests. The account is called `dependabot[bot]`"),
+    "`authors` has `dependabot`, which opens no pull requests. The account is called `dependabot[bot]`",
+  );
+  assert.equal(marked("`acme/web` is not a repository this agent's host allows"), "`acme/web` is not a repository this agent's host allows");
+  assert.equal(marked("`workflows` is not a setting for `review_requested`"), "`workflows` is not a setting for `review_requested`");
+  // Whatever stands between backticks and is no ordinary name is plain text, with its backticks.
+  assert.equal(marked("`<!channel>` and `a b` and `www.evil.example`"), "\\`‹!channel›\\` and \\`a b\\` and \\`www\u200b.evil.example\\`");
+  assert.equal(marked("one ` alone, `` empty, @everyone *bold* https://x.example"), "one \\` alone, \\`\\` empty, @\u200beveryone \\*bold\\* https:\u200b//x.example");
+  assert.equal(marked("a\nb  c"), "a b c", "one line");
+  assert.equal([...marked("x".repeat(400))].length, 300);
+  // Cut off in the middle of a name: the open backtick is plain text.
+  assert.ok(marked(`${"x".repeat(296)} \`authors\``).endsWith("\\`a…"));
 });
 
 test("chat text holds no HTML entity, which Slack's formatter would turn back into live syntax", () => {
