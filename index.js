@@ -6,7 +6,7 @@ import { createEngine } from "./src/engine.js";
 import { errorText } from "./src/messages.js";
 import { createGitHub, createPrivateCheck } from "./src/github.js";
 import { createRulesStore } from "./src/rules.js";
-import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
+import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
 import { resolveModel, resolveSettings } from "./src/settings.js";
 
 const PLUGIN_ID = "github-events";
@@ -19,8 +19,7 @@ export default definePluginEntry({
   register(api) {
     if (api.registrationMode !== "full") return;
 
-    /** @type {AbortController | undefined} */ let abort;
-    /** @type {Promise<void> | undefined} */ let loop;
+    /** @type {ReturnType<typeof createPoller> | undefined} */ let poller;
 
     api.registerService({
       id: "github-events-poller", // unique over all plugins, not only in this one
@@ -44,14 +43,23 @@ export default definePluginEntry({
         }
 
         const dir = join(ctx.stateDir, PLUGIN_ID);
-        const github = createGitHub({ token: /** @type {string} */ (settings.githubToken) });
+        /** @type {{ tick(): Promise<void> } | undefined} */ let engine;
+        const loop = createPoller({
+          everyMs: TICK_MS,
+          pass: async () => { await engine?.tick(); },
+          onError: (err) => {
+            ctx.logger.error(`${PLUGIN_ID}: ${errorText(err)}`);
+            ctx.serviceHealth?.reportFailure(err instanceof Error ? err : new Error(String(err)));
+          },
+        });
+        const github = createGitHub({ token: /** @type {string} */ (settings.githubToken), signal: loop.signal });
         const isCommitted = createCommittedCheck(async (argv, env) => {
           // The whole environment, so that Git is still found, with the check's own variables on top.
           const res = await runPluginCommandWithTimeout({ argv, timeoutMs: 15_000, env: { ...process.env, ...env } });
           return { code: res.code, stdout: res.stdout };
         });
-        const engine = createEngine({
-          settings, github, logger: ctx.logger,
+        engine = createEngine({
+          settings, github, logger: ctx.logger, stopping: () => loop.signal.aborted,
           isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos }),
           rulesStore: createRulesStore({
             file: /** @type {string} */ (settings.rulesFile), allowedRepos: settings.allowedRepos,
@@ -76,33 +84,16 @@ export default definePluginEntry({
           },
         });
 
-        abort = new AbortController();
-        const { signal } = abort;
-        const sleep = () => new Promise((resolve) => {
-          const timer = setTimeout(done, TICK_MS);
-          function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(undefined); }
-          signal.addEventListener("abort", done, { once: true });
-        });
-        loop = (async () => {
-          while (!signal.aborted) {
-            try {
-              await engine.tick();
-            } catch (err) {
-              ctx.logger.error(`${PLUGIN_ID}: ${errorText(err)}`);
-              ctx.serviceHealth?.reportFailure(err instanceof Error ? err : new Error(String(err)));
-            }
-            await sleep();
-          }
-        })();
+        poller = loop;
+        loop.start();
         ctx.logger.info(`${PLUGIN_ID}: running for agent "${settings.agentId}" with rules from ${settings.rulesFile}` +
           (model.ref ? `, on model ${model.ref.provider}/${model.ref.model}` : ""));
       },
 
       async stop() {
-        abort?.abort();
-        await loop;
-        abort = undefined;
-        loop = undefined;
+        const stopped = poller;
+        poller = undefined;
+        await stopped?.stop();
       },
     });
   },

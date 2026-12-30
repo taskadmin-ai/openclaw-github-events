@@ -148,10 +148,18 @@ export function emptyState() {
  *   logger: { info(m: string): void, warn(m: string): void, error(m: string): void },
  *   now?: () => number,
  *   settleMs?: number,
+ *   stopping?: () => boolean,
  * }} deps
  */
 export function createEngine(deps) {
   const { settings, github, logger, now = Date.now, settleMs = SETTLE_MS } = deps;
+  /**
+   * True once the plugin is asked to stop. The Gateway allows a few seconds for that, and a
+   * pass can take longer. From then on a pass asks GitHub nothing more, decides nothing on
+   * what it has, starts nothing and sends nothing. It saves and returns. Whatever it left
+   * undone is still there on the first pass after the restart.
+   */
+  const stopping = deps.stopping ?? (() => false);
   const readChecks = createCheckReader(github, now);
   /** Loaded on the first pass, before anything reads it. @type {State} */ let state;
   /** @type {Map<string, Candidate>} */
@@ -222,7 +230,7 @@ export function createEngine(deps) {
     /** @type {string[]} */ const problems = [];
     for (const [id, notice] of Object.entries(state.notices)) {
       if (notice.sent && notice.commented) continue;
-      if (now() >= notice.nextTry) {
+      if (now() >= notice.nextTry && !stopping()) {
         const { reportTo } = notice;
         // Tracked apart, so a failure in one place does not repeat the message in the other.
         /** @type {Array<["sent" | "commented", () => Promise<unknown>]>} */
@@ -287,6 +295,7 @@ export function createEngine(deps) {
       failing.delete(kind);
       return { ok: true, value };
     } catch (err) {
+      if (stopping()) return { ok: false }; // a read that was cut off is no trouble with GitHub
       const limited = err instanceof RateLimited;
       failing.set(kind, {
         since: failing.get(kind)?.since ?? now(), rule, until: limited ? err.until : 0,
@@ -349,6 +358,7 @@ export function createEngine(deps) {
    */
   async function pollReviewRule(rule) {
     for (const repo of rule.repos) {
+      if (stopping()) return;
       if (repo.endsWith("/*")) continue;
       const id = reviewRepoId(rule, repo);
       const polled = await attempt(id.slice("missing:".length), rule, () => deps.isPrivate(repo));
@@ -369,6 +379,7 @@ export function createEngine(deps) {
   /** @param {Rule} rule */
   async function pollWorkflowRule(rule) {
     for (const repo of rule.repos) for (const workflow of rule.workflows) for (const branch of rule.branches) {
+      if (stopping()) return;
       const id = `workflow_failed:${rule.name}:${repo}:${workflow}:${branch}`;
       const polled = await attempt(id, rule, async () => {
         try {
@@ -405,6 +416,7 @@ export function createEngine(deps) {
   /** @param {Rule} rule */
   async function pollBranchRule(rule) {
     for (const repo of rule.repos) for (const branch of rule.branches) {
+      if (stopping()) return;
       const id = `branch_updated:${rule.name}:${repo}:${branch}`;
       const polled = await attempt(id, rule, async () => {
         try {
@@ -439,6 +451,7 @@ export function createEngine(deps) {
   /** @param {Rule} rule */
   async function pollFailingPrRule(rule) {
     for (const repo of rule.repos) {
+      if (stopping()) return;
       const id = `pr_checks_failed:${rule.name}:${repo}`;
       const polled = await attempt(id, rule, () =>
         pollFailingPullRequests(github, readChecks, rule, repo, { now: now(), waiting: state.waiting }));
@@ -523,6 +536,7 @@ export function createEngine(deps) {
     if (t >= nextPoll.other) {
       nextPoll.other = t + settings.pollSeconds * 1000;
       for (const rule of rules) {
+        if (stopping()) return;
         if (rule.event === "review_requested") await pollReviewRule(rule);
         else if (rule.event === "workflow_failed") await pollWorkflowRule(rule);
         else if (rule.event === "branch_updated") await pollBranchRule(rule);
@@ -558,7 +572,7 @@ export function createEngine(deps) {
           requested = searched.get(item.repo)?.has(item.key);
         }
       } catch (err) {
-        logger.warn(`github-events: could not ask about the review request on ${item.label}, nothing changed: ${errorText(err)}`);
+        if (!stopping()) logger.warn(`github-events: could not ask about the review request on ${item.label}, nothing changed: ${errorText(err)}`);
       }
       const rule = reviewRules.find((r) => ruleCoversRepo(r, item.repo));
       if (requested === undefined) reviewUnknown.add(item.key);
@@ -951,6 +965,7 @@ export function createEngine(deps) {
     }
     const order = [...queue.values()].sort((a, b) => rank(a) - rank(b));
     for (const candidate of order) {
+      if (stopping()) return;
       const running = active();
       if (running.length >= settings.maxInFlight) return;
       if (running.some((i) => i.key === candidate.key)) continue;
@@ -1023,6 +1038,11 @@ export function createEngine(deps) {
       if (loaded.changed) pruneWatches(loaded.rules);
       const ruleByName = new Map(loaded.rules.map((r) => /** @type {[string, Rule]} */ ([r.name, r])));
       await poll(loaded.rules);
+      if (stopping()) {
+        // What this pass learned so far is kept. Nothing is decided on half a picture.
+        await save();
+        return;
+      }
       reportOutages();
       // For monitoring: the last pass without a failing GitHub call, to the minute.
       if (failing.size === 0 && now() - state.lastPollAt >= MINUTE) state.lastPollAt = now();
@@ -1031,6 +1051,7 @@ export function createEngine(deps) {
       const undelivered = await flushNotices();
       prune();
       await save();
+      if (stopping()) return; // health is for a whole pass
       const problems = [
         ...(loaded.unreadable ? [`rules file: ${loaded.unreadable}`] : []),
         ...Object.keys(state.notices).filter((id) => /^(github|start):/.test(id)),

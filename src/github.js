@@ -46,9 +46,12 @@ function missingPermission(res, message) {
 const resourceFor = (path) => (path.startsWith("/search/") ? "search" : "core");
 
 /**
- * @param {{ token: string, fetchImpl?: typeof fetch, now?: () => number }} options
+ * @param {{ token: string, fetchImpl?: typeof fetch, now?: () => number, signal?: AbortSignal }} options
+ *   `signal` is aborted when the plugin is stopped. A read that is under way then ends at
+ *   once, so that stopping does not wait for an answer. A write is left to finish: a comment
+ *   that was sent must not be sent again after the restart.
  */
-export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
+export function createGitHub({ token, fetchImpl = fetch, now = Date.now, signal: stopped }) {
   /** @type {Map<string, { etag: string, body: any }>} */
   const cache = new Map();
   /** @type {Map<string, number>} */
@@ -91,7 +94,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now }) {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: "manual", // a renamed or moved repository must not pass as the one in the rule
-        signal: AbortSignal.timeout(30_000),
+        signal: method === "GET" && stopped ? AbortSignal.any([AbortSignal.timeout(30_000), stopped]) : AbortSignal.timeout(30_000),
       });
     } catch (err) {
       throw new GitHubError(`GitHub did not answer (${err instanceof Error ? err.name : "error"})`, 0);

@@ -137,3 +137,56 @@ export function createRunCheck(subagent, getSession) {
     return res.status === "error" || res.status === "timeout" ? "error" : "unknown";
   };
 }
+
+/**
+ * Waits, and ends at once when the signal is aborted. Also when it already is: a listener
+ * that is added to a signal after it was aborted is never called.
+ *
+ * @param {number} ms @param {AbortSignal} signal
+ */
+function pause(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve(undefined);
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve(undefined);
+    }
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/**
+ * Runs `pass` again and again, with a pause in between, until it is stopped. The Gateway
+ * gives a service a few seconds to stop, so `stop()` must not wait out a pause, and a pass
+ * has to end soon after `signal` is aborted: that is the pass's own part, see the engine.
+ *
+ * @param {{ pass: () => Promise<void>, everyMs: number, onError: (err: unknown) => void }} options
+ */
+export function createPoller({ pass, everyMs, onError }) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  /** @type {Promise<void> | undefined} */ let running;
+  return {
+    /** Aborted as soon as `stop()` is called. */
+    signal,
+    start() {
+      running ??= (async () => {
+        while (!signal.aborted) {
+          try {
+            await pass();
+          } catch (err) {
+            onError(err);
+          }
+          await pause(everyMs, signal);
+        }
+      })();
+    },
+    /** Ends the loop and waits for the pass that is running, if one is. */
+    async stop() {
+      controller.abort();
+      await running;
+    },
+  };
+}

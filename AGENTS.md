@@ -27,7 +27,7 @@ Report a security problem the way `SECURITY.md` says.
 | `src/github.js` | Requests, conditional requests, rate limits |
 | `src/rules.js` | Parsing and checking the rules file |
 | `src/messages.js` | Every text the plugin writes, and the task given to the agent |
-| `src/runtime.js` | Sending, sessions, run status, the state file |
+| `src/runtime.js` | Sending, sessions, run status, the state file, the loop |
 | `src/settings.js` | Host settings and defaults |
 
 Plain JavaScript with JSDoc types and no build step, so people can read what runs. One runtime dependency, `yaml`. Do not add another without a strong reason.
@@ -52,6 +52,8 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
+- The Gateway gives a service five seconds to stop. A pass can take longer, so a pass has to give up when it is asked to: `stopping()` in the engine, and the loop's signal on every read. Writes finish. Check `stopping()` in every new loop over rules or repositories.
+- A listener that is added to an `AbortSignal` after it was aborted is never called. Check `signal.aborted` first.
 - A default is for a setting that was left out, not for one that could not be used. Replacing a bad value by the default hides the mistake: the operator named a narrow token and got the wide one.
 - What is saved is read again later and turned into request paths, chat targets and the agent's task. `assertState()` checks it on load. Add a check there for every new field that ends up in one of those.
 - Never run `git status`, `git ls-files`, `git diff` or `git add` in a checkout that someone less trusted can write. Git runs programs that the checkout's own config names: a file system monitor, content filters. Look objects up with `git rev-parse` instead. A lookup becomes a fetch when an object is missing, and the checkout can allow a transport for itself, so set `GIT_ALLOW_PROTOCOL` to nothing and `GIT_NO_LAZY_FETCH=1` in the environment: no config overrides those.

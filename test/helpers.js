@@ -142,10 +142,11 @@ export function harness(source, config = {}, deps = {}) {
   h.settings = settings; // a test may change the host's limits and then call h.boot(), as a restart does
   h.boot = () => {
     const now = () => h.clock;
-    const github = createGitHub({ token: "t", fetchImpl: h.gh.fetch, now });
+    const { signal, ...engineDeps } = deps; // `signal` is for the client: reads end when it is aborted, as in the plugin
+    const github = createGitHub({ token: "t", fetchImpl: h.gh.fetch, now, signal });
     lastSource = undefined;
     h.engine = createEngine({
-      settleMs: 60_000, ...deps, // one tick is 61 seconds, so a finished run settles within one
+      settleMs: 60_000, ...engineDeps, // one tick is 61 seconds, so a finished run settles within one
       settings, github, now, isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos, now }),
       rulesStore: { async refresh() {
         const changed = lastSource !== h.source;

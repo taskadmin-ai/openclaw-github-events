@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { count, errorText, plain, plural } from "../src/messages.js";
-import { createCommittedCheck, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { createGitHub } from "../src/github.js";
+import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
 import { resolveModel, resolveSettings } from "../src/settings.js";
 
 // A shell may already set what protects a Git lookup. The tests start from an environment without it.
@@ -105,6 +107,62 @@ test("the state file: missing is a fresh start, damaged stops", async () => {
     await assert.rejects(createStateStore(path).load(), why, content);
     assert.equal(await readFile(path, "utf8"), content, "and it is left as it was");
   }
+});
+
+test("stopping the loop never waits out the pause, also when a pass is running", async () => {
+  // The Gateway gives a service five seconds to stop, and the pause between passes is five seconds.
+  const timed = async (stopAfterMs) => {
+    let passes = 0;
+    const poller = createPoller({ everyMs: 5000, onError: (err) => { throw err; }, pass: async () => { passes += 1; await delay(300); } });
+    poller.start();
+    await delay(stopAfterMs);
+    const started = performance.now();
+    await poller.stop();
+    return [performance.now() - started, passes, poller.signal.aborted];
+  };
+  const [during, passes, aborted] = await timed(100);
+  assert.ok(during < 1000, `stopping during a pass took ${Math.round(during)} ms`);
+  assert.ok(during > 100, "it waits for the pass that is running");
+  assert.deepEqual([passes, aborted], [1, true]);
+  const [between] = await timed(450);
+  assert.ok(between < 200, `stopping between passes took ${Math.round(between)} ms`);
+});
+
+test("the loop goes on after a pass that fails, and reports it", async () => {
+  const errors = [];
+  let passes = 0;
+  const poller = createPoller({ everyMs: 10, onError: (err) => errors.push(err.message), pass: async () => { passes += 1; if (passes === 1) throw new Error("first pass"); } });
+  poller.start(); poller.start(); // a second start changes nothing
+  await delay(120);
+  await poller.stop();
+  const after = passes;
+  await delay(60);
+  assert.deepEqual(errors, ["first pass"]);
+  assert.ok(after >= 3 && after <= 15, `${after} passes: one loop, not two`);
+  assert.equal(passes, after, "nothing runs after the stop");
+});
+
+test("a stop cuts off a read that is under way, and lets a write finish", async () => {
+  const stop = new AbortController();
+  const seen = [];
+  // A GitHub that takes its time, and gives up when its request is cancelled, as fetch does.
+  const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+    seen.push(init.method);
+    const cancel = () => reject(new DOMException("cancelled", "AbortError"));
+    if (init.signal.aborted) return cancel();
+    const timer = setTimeout(() => resolve(new Response("{}", { status: 200 })), 300);
+    init.signal.addEventListener("abort", () => { clearTimeout(timer); cancel(); });
+  });
+  const github = createGitHub({ token: "t", fetchImpl, signal: stop.signal });
+  const read = github.get("/repos/acme/web"); const poll = github.poll("/repos/acme/api");
+  const write = github.post("/repos/acme/web/issues/1/comments", { body: "x" });
+  const started = performance.now();
+  setTimeout(() => stop.abort(), 30);
+  await assert.rejects(read, /did not answer/);
+  await assert.rejects(poll, /did not answer/);
+  assert.ok(performance.now() - started < 200, "the reads end at the stop, not at their answer");
+  assert.deepEqual(await write, {}, "the comment that was being sent is sent");
+  await assert.rejects(github.get("/repos/acme/web"), /did not answer/, "and nothing is read after it");
 });
 
 test("sending returns the message ID, and anything else is an error", async () => {
