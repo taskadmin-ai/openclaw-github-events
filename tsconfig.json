@@ -4,6 +4,7 @@
     "checkJs": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "strict": false,
     "target": "es2023",
     "lib": ["es2023"],
     "module": "esnext",
