@@ -14,9 +14,13 @@ You write short rules in a YAML file: which event, which repositories, and what 
 For every piece of work the plugin posts a tagged message in your channel, then the agent does its reporting in that message's thread:
 
 > 👀 **[code-reviews]** acme/web#288: Add planning option, by octocat
+>
 > 🔴 **[nightly-e2e]** nightly.yml failed on main in acme/web
+>
 > 📦 **[dependency-fixes]** acme/web#334: Bump the weekly group with 3 updates
+>
 > 🔄 **[docs-refresh]** main updated in acme/api
+>
 > ⏸️ **[code-reviews]** Paused on acme/api#42
 
 Slack and Discord are supported. Slack has not run live yet, see [Known limits](#known-limits).
