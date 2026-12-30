@@ -40,6 +40,7 @@ export function fakeGitHub() {
     calls: [], down: false, status: 0, headers: {}, visibility: { "acme/web": "private", "acme/api": "private" },
     reviews: [], failing: [], runs: [], jobs: {}, heads: { main: SHA("a") }, prState: "open", comments: [], commentsDown: false,
     missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
+    pageSize: 100, repoSearchDown: false,
   };
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
@@ -55,7 +56,14 @@ export function fakeGitHub() {
     let m;
     if (path.startsWith("/search/issues")) {
       if (gh.incomplete) return reply({ total_count: gh.reviews.length, incomplete_results: true, items: [] });
-      return reply({ total_count: gh.reviewTotal ?? gh.reviews.length, incomplete_results: false, items: gh.reviews.map(pr) });
+      // `is:internal` finds internal repositories only. `is:private` finds the rest, public ones
+      // included: a search that says too much, so that the check before every start is tested too.
+      const internal = path.includes(" is:internal ");
+      const repo = / repo:([^ &]+)/.exec(path)?.[1];
+      if (repo && gh.repoSearchDown) return reply({}, 502);
+      const found = gh.reviews.filter((p) => (gh.visibility[p.repo ?? "acme/web"] === "internal") === internal && (!repo || (p.repo ?? "acme/web") === repo));
+      const page = repo ? found : found.slice(0, gh.pageSize);
+      return reply({ total_count: repo ? found.length : gh.reviewTotal ?? found.length, incomplete_results: false, items: page.map(pr) });
     }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\?/.exec(path))) {
       return reply(gh.failing.filter((p) => (p.repo ?? "acme/web") === m[1]).map((p) => ({
@@ -63,7 +71,12 @@ export function fakeGitHub() {
       })));
     }
     const commit = (sha) => gh.failing.find((p) => p.sha === sha) ?? {};
-    if ((m = /\/commits\/(\w+)\/check-runs/.exec(path))) return gh.noChecks ? reply({}, 403) : reply({ check_runs: commit(m[1]).checks ?? [] });
+    if ((m = /\/commits\/(\w+)\/check-runs/.exec(path))) {
+      if (gh.noChecks) return reply({}, 403);
+      const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+      const checks = commit(m[1]).checks ?? [];
+      return reply({ total_count: checks.length, check_runs: checks.slice((page - 1) * 100, page * 100) });
+    }
     if ((m = /\/commits\/(\w+)\/status/.exec(path))) return reply({ statuses: (commit(m[1]).statuses ?? (commit(m[1]).checks || commit(m[1]).runs ? [] : ["failure"])).map((state) => ({ state })) });
     if ((m = /\/actions\/runs\?head_sha=(\w+)/.exec(path))) return reply({ workflow_runs: commit(m[1]).runs ?? [] });
     if ((m = /^\/repos\/([^/]+\/[^/]+)$/.exec(path))) {
@@ -104,6 +117,7 @@ export function harness(source, config = {}) {
   };
   const settings = resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", settleSeconds: 60, ...config }, { GH_TOKEN: "t" });
   let lastSource;
+  h.settings = settings; // a test may change the host's limits and then call h.boot(), as a restart does
   h.boot = () => {
     const now = () => h.clock;
     const github = createGitHub({ token: "t", fetchImpl: h.gh.fetch, now });

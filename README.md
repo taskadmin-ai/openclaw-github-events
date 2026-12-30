@@ -94,6 +94,8 @@ That check catches a half-finished edit. It does not prove that a change was rev
 
 Whatever had already failed when a rule went live is left alone. Review requests that are already open are picked up.
 
+When a rule changes, work in progress finishes, but nothing is retried in a repository, branch or workflow that the rule no longer names.
+
 ## Limits, and how you hear about them
 
 | Limit | Default | Host setting |
@@ -188,13 +190,13 @@ When GitHub refuses a call because of a missing permission, the plugin names tha
 |---|---|---|
 | `rulesFile` | required | Absolute path of the rules file. |
 | `allowedRepos` | required | Owners (`acme`) or repositories (`acme/web`) that rules may use. |
-| `includeInternalRepos` | `false` | Also allow GitHub Enterprise internal repositories. |
+| `includeInternalRepos` | `false` | Also allow GitHub Enterprise internal repositories. Review requests then take a second search, because GitHub's search treats internal repositories as a visibility of their own. |
 | `requireCommittedRules` | `true` | Use the rules file only when it is committed. |
 | `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. |
 | `agentId` | `main` | The agent that does the work. |
 | `model` | the agent's own | An alias or `provider/model`. Also needs `subagent: { allowModelOverride: true }` beside `config`. |
 | `stalledReviewRound` | 4 | From this round on, the agent hands over a pull request whose findings do not move. 0 turns it off. |
-| `reviewPollSeconds` | 30 | How often to look for review requests. Each look is one of GitHub's 30 searches a minute. |
+| `reviewPollSeconds` | 30 | How often to look for review requests. Each look is one of GitHub's 30 searches a minute, or two with `includeInternalRepos`. |
 | `pollSeconds` | 60 | How often to look for everything else. |
 | `jobTimeoutSeconds` | 3600 | When a run that no longer answers counts as failed. One that still works gets three times as long. |
 | `settleSeconds` | 120 | How long GitHub's list may lag behind a submitted review. |
@@ -208,7 +210,9 @@ The limits in the table above are host settings too.
 - A review requested again within one poll of the last review counts as the same round.
 - A run that fails and is rerun successfully before the next poll is not seen.
 - A workflow stopped by its time limit counts as cancelled, not failed.
-- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more.
+- At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by repository, at the cost of one more search, and is not taken as done.
+- At most 500 check runs per commit are read.
+- The search for review requests in internal repositories has not run against a real one yet.
 - For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.
 - A repository that was renamed or moved is not followed to its new name. The channel is told, and the rule needs the new name.
 - Slack has not run on a live Gateway yet. Its messages were checked against the Slack plugin's own formatter. Discord has run live with all four events.

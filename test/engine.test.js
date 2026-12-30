@@ -145,6 +145,37 @@ test("a pull request at its round limit keeps that limit while the request stays
   assert.equal(JSON.parse(h.saved).items["review_requested:acme/web#1"], undefined, "forgotten 30 days after it was last seen");
 });
 
+test("with more requests than one page, a request that left the page is asked for before it counts as reviewed", async () => {
+  const h = harness(file(REVIEWS));
+  const key = "review_requested:acme/api#1";
+  h.gh.reviews = [{ n: 1, repo: "acme/api" }]; await h.tick();
+  h.gh.pageSize = 1;
+  h.gh.reviews = [{ n: 2 }, { n: 1, repo: "acme/api" }];
+  await h.tick(); await h.tick();
+  assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["active", 1], "only off the page: its run goes on alone");
+  h.gh.reviews = [{ n: 2 }, { n: 3 }];
+  h.gh.repoSearchDown = true; await h.tick();
+  assert.equal(h.engine.state.items[key].status, "active", "no answer about it is no answer");
+  h.gh.repoSearchDown = false; await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done", "really gone");
+  assert.equal(h.started.length, 2, "and the next request gets the slot");
+});
+
+test("a review that waits for its retry ends when the request is withdrawn", async () => {
+  const h = harness(file(REVIEWS, DOCS));
+  const key = "review_requested:acme/web#1";
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.gh.heads.main = SHA("b"); h.end("error");
+  await h.tick(); await h.tick();
+  assert.deepEqual([h.engine.state.items[key].status, h.started.length], ["retry", 2], "the branch run has the only slot");
+  h.gh.reviews = []; await h.tick(); await h.tick();
+  assert.equal(h.engine.state.items[key].status, "done");
+  assert.ok(h.gh.calls.some((c) => c.startsWith("DELETE") && c.endsWith("/reactions/7")), "the eyes reaction is taken off");
+  h.end(); await h.tick();
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  assert.match(h.started.at(-1).message, /round 2, attempt 1/, "a new request is a new round with all its tries");
+});
+
 test("a start problem ends when its work is withdrawn", async () => {
   const h = harness(file(REVIEWS));
   h.sendDown = true; h.gh.reviews = [{ n: 1 }];
@@ -152,6 +183,16 @@ test("a start problem ends when its work is withdrawn", async () => {
   assert.match(h.failures.at(-1), /chat is down/);
   h.gh.reviews = []; h.sendDown = false;
   await h.tick();
+  assert.equal(h.failures.at(-1), "ok");
+});
+
+test("a start the host refused is no problem any more once its work is withdrawn", async () => {
+  const h = harness(file(REVIEWS));
+  h.startDown = true; h.gh.reviews = [{ n: 1 }];
+  for (let i = 0; i < 20 && h.paused().length === 0; i += 1) await h.tick();
+  assert.match(h.paused()[0], /Could not start/);
+  assert.match(h.failures.at(-1), /start:review_requested:acme\/web#1/);
+  h.gh.reviews = []; await h.tick();
   assert.equal(h.failures.at(-1), "ok");
 });
 
@@ -364,6 +405,44 @@ test("refused check runs are asked for again after an hour, repository by reposi
   assert.equal(h.started.length, 2, "the failure that only check runs show is found");
 });
 
+test("a real failure after a runner shutdown on the same commit is not lost", async () => {
+  const check = (id) => ({ status: "completed", conclusion: "failure", id, app: { slug: "github-actions" } });
+  const h = harness(file(DEPS));
+  await h.tick();
+  h.gh.jobs[50] = { conclusion: "failure", steps: [{ conclusion: "cancelled" }] };
+  h.gh.failing = [failingPr(1, SHA("2"), { checks: [check(50)] })];
+  await h.tick(); await h.tick(); await h.tick();
+  assert.equal(h.started.length, 0, "a shutdown");
+  assert.equal(h.gh.calls.filter((c) => c.includes("/actions/jobs/50")).length, 1, "looked at once, not on every poll");
+  h.gh.jobs[51] = { conclusion: "failure", steps: [{ conclusion: "failure" }] };
+  h.gh.failing = [failingPr(1, SHA("2"), { checks: [check(51)] })];
+  await h.tick();
+  assert.equal(h.started.length, 1, "the rerun on the same commit really failed");
+
+  // Without check runs a rerun keeps its run ID, and only the attempt tells them apart.
+  const f = harness(file(DEPS));
+  f.gh.noChecks = true;
+  await f.tick();
+  const run = (attempt) => ({ id: 60, run_attempt: attempt, workflow_id: 9, event: "pull_request", status: "completed", conclusion: "failure" });
+  f.gh.jobs[60] = [{ conclusion: "failure", steps: [{ conclusion: "cancelled" }] }];
+  f.gh.failing = [failingPr(1, SHA("2"), { runs: [run(1)] })];
+  await f.tick(); await f.tick();
+  assert.equal(f.started.length, 0);
+  f.gh.jobs[60] = [{ conclusion: "failure", steps: [{ conclusion: "failure" }] }];
+  f.gh.failing = [failingPr(1, SHA("2"), { runs: [run(2)] })];
+  await f.tick();
+  assert.equal(f.started.length, 1);
+});
+
+test("a failed check past the first hundred is still found", async () => {
+  const h = harness(file(DEPS));
+  await h.tick();
+  const passed = { status: "completed", conclusion: "success" };
+  h.gh.failing = [failingPr(1, SHA("2"), { checks: [...Array(100).fill(passed), { status: "completed", conclusion: "failure" }] })];
+  await h.tick();
+  assert.equal(h.started.length, 1);
+});
+
 // ---- branches ----
 
 test("a branch: no start on first sight, one run per move, moves during a run are combined", async () => {
@@ -556,6 +635,41 @@ test("removing a rule while it works does not leave work behind", async () => {
   h.source = file(REVIEWS); await h.tick(); h.end("error"); await h.tick();
   assert.equal(h.paused().length, 0);
   assert.equal(Object.values(JSON.parse(h.saved).items)[0].status, "done");
+});
+
+test("a retry never reaches further than the rules and the host do now", async () => {
+  // A run is active when the rule and the host's allowlist move to another repository.
+  const h = harness(file(DOCS));
+  await h.tick();
+  h.gh.heads.main = SHA("b"); await h.tick();
+  assert.equal(h.started.length, 1);
+  h.source = file(DOCS.replace("acme/web", "acme/api"));
+  h.settings.allowedRepos = ["acme/api"];
+  h.boot();
+  h.runs.run1 = "error";
+  await h.tick(); await h.tick();
+  assert.equal(h.started.length, 1, "no second attempt on acme/web");
+  assert.equal(h.engine.state.items["branch_updated:docs:acme/web:main"].status, "done");
+
+  // A fix run already waits for its retry when its rule moves.
+  const w = harness(file(DEPS), { maxRunsPerRulePerDay: 1 });
+  await w.tick();
+  w.gh.failing = [failingPr(1, SHA("2"))]; await w.tick();
+  w.end("error"); await w.tick();
+  assert.equal(w.engine.state.items["pr_checks_failed:deps:acme/web#1"].status, "retry", "held by the daily limit");
+  w.source = file(DEPS.replace("[acme/web]", "[acme/api]"));
+  await w.tick(24 * 60 * 60 * 1000);
+  assert.equal(w.started.length, 1, "the new day starts nothing on acme/web");
+  assert.equal(w.engine.state.items["pr_checks_failed:deps:acme/web#1"].status, "done");
+
+  // The same for a review whose rule no longer covers its repository.
+  const r = harness(file(REVIEWS), { maxRunsPerRulePerDay: 1 });
+  r.gh.reviews = [{ n: 1 }]; await r.tick();
+  r.end("error"); await r.tick(); await r.tick();
+  assert.equal(r.engine.state.items["review_requested:acme/web#1"].status, "retry");
+  r.source = file(REVIEWS.replace("acme/*", "acme/api"));
+  await r.tick(24 * 60 * 60 * 1000);
+  assert.equal(r.started.length, 1);
 });
 
 test("a stuck review does not stay a problem after its rule is removed", async () => {

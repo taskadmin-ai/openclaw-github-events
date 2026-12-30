@@ -2,6 +2,7 @@
 // All I/O is injected, so every rule here can be tested without GitHub or a Gateway.
 
 import { followUpMessage, handoff, openingMessage, pauseComment, pauseMessage, plain } from "./messages.js";
+import { ruleCoversRepo } from "./rules.js";
 import {
   GitHubError, RateLimited, createCheckReader, keepRealFailures, pollBranch, pollFailingPullRequests, pollReviewRequests, pollWorkflow,
 } from "./sources.js";
@@ -57,6 +58,8 @@ export function createEngine(deps) {
   /** The pull requests that failed in the last good poll, by rule and repository. */
   const failingNow = new Map();
   let reviewList;
+  /** Review requests that are missing from a partial list, and that could not be asked for one by one. */
+  let reviewUnknown = new Set();
   let lastHealth = "";
 
   const save = () => deps.store.save(state);
@@ -279,10 +282,13 @@ export function createEngine(deps) {
         announceFixLimit(item, rule);
         continue;
       }
-      if (item?.handled === c.revision) continue;
+      if (item?.handled === c.revision || item?.skipped === failureId(c)) continue;
       queueCandidate(c);
     }
   }
+
+  /** Names what failed on a commit. A rerun on the same commit gives another name. */
+  const failureId = (c) => `${c.revision} ${[...(c.links ?? [])].sort().join(",")}`;
 
   function announceFixLimit(item, rule) {
     pauseItem(`fixes:${item.key}:${settings.maxFixAttempts}`, item, rule,
@@ -298,6 +304,8 @@ export function createEngine(deps) {
       const { value } = await attempt("review_requested", reviewRules[0], () => pollReviewRequests(github, reviewRules, settings));
       if (value) {
         reviewList = new Map(value.candidates.map((c) => [c.key, c]));
+        reviewUnknown = new Set();
+        if (value.left > 0) await findOffPage(reviewRules);
         for (const key of queue.keys()) if (key.startsWith("review_requested:")) queue.delete(key);
         for (const c of value.candidates) {
           touch(c.key);
@@ -325,6 +333,42 @@ export function createEngine(deps) {
         else if (rule.event === "pr_checks_failed") await pollFailingPrRule(rule);
       }
     }
+  }
+
+  /**
+   * With more open requests than one page holds, a request that is missing from the page may
+   * only have moved off it. Work that would be ended by that is asked for by repository.
+   * Whatever cannot be told stays as it is.
+   */
+  async function findOffPage(reviewRules) {
+    const open = Object.values(state.items).filter((i) =>
+      i.event === "review_requested" && ["active", "stuck", "retry"].includes(i.status) && !reviewList.has(i.key));
+    for (const repo of new Set(open.map((i) => i.repo))) {
+      let found;
+      try {
+        const one = await pollReviewRequests(github, reviewRules, settings, repo);
+        if (one.left === 0) found = new Map(one.candidates.map((c) => [c.key, c]));
+      } catch (err) {
+        logger.warn(`github-events: could not ask for the review requests of ${repo}, nothing changed: ${err?.message ?? err}`);
+      }
+      for (const item of open) {
+        if (item.repo !== repo) continue;
+        const candidate = found?.get(item.key);
+        if (candidate) reviewList.set(item.key, candidate);
+        else if (!found) reviewUnknown.add(item.key);
+      }
+    }
+  }
+
+  /** True when a fresh list shows that a review request is gone: reviewed, or withdrawn. */
+  const requestGone = (key) => Boolean(reviewList) && !reviewList.has(key) && !reviewUnknown.has(key);
+
+  /** Whether a rule, as it is now, still watches what an item is about. */
+  function stillCovers(rule, item) {
+    if (rule.event !== item.event) return false;
+    if (item.event === "review_requested") return ruleCoversRepo(rule, item.repo);
+    if (item.event === "pr_checks_failed") return rule.repos.includes(item.repo);
+    return watchIds(rule).includes(item.key);
   }
 
   const failingPrWatchId = (rule, repo) => `pr_checks_failed:${rule.name}:${repo}:${[...rule.authors].sort().join(",")}`;
@@ -388,7 +432,7 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      if (item.event === "review_requested" && reviewList && !listed) {
+      if (item.event === "review_requested" && requestGone(item.key)) {
         await finish(item);
         continue;
       }
@@ -404,8 +448,9 @@ export function createEngine(deps) {
         }
       }
       if (item.outcome === undefined) continue;
-      if (!rule) {
-        await finish(item, { gaveUp: true }); // its rule is gone, so there is nothing to retry or announce
+      if (!rule || !stillCovers(rule, item)) {
+        // Its rule is gone or watches something else now, so there is nothing to retry or announce.
+        await finish(item, { gaveUp: true });
         continue;
       }
       if (item.event === "review_requested") {
@@ -430,7 +475,7 @@ export function createEngine(deps) {
     // A stuck review is over once the request is gone from GitHub's list, or its rule is gone.
     for (const item of Object.values(state.items)) {
       if (item.status !== "stuck") continue;
-      if (reviewList ? !reviewList.has(item.key) : !ruleByName.has(item.rule)) await finish(item, { gaveUp: true });
+      if (reviewList ? requestGone(item.key) : !ruleByName.has(item.rule)) await finish(item, { gaveUp: true });
     }
     for (const item of Object.values(state.items)) {
       if (item.reactionId != null && item.status !== "active" && item.status !== "retry") await clearMarker(item);
@@ -522,8 +567,13 @@ export function createEngine(deps) {
     if (!real) {
       logger.info(`github-events: ignoring ${candidate.label} ${candidate.revision}: no step failed`);
       const ignored = { ...(item ?? { round: 0, status: "done", doneAt: now() }), key: candidate.key, event: candidate.event, rule: rule.name, repo: candidate.repo, label: candidate.label, url: candidate.url, number: candidate.number, revision: candidate.revision, covers: candidate.covers };
-      markHandled(ignored);
-      if (candidate.event === "pr_checks_failed") state.items[candidate.key] = ignored;
+      if (candidate.event === "pr_checks_failed") {
+        // Not the whole commit: a rerun on it that really fails is new work.
+        ignored.skipped = failureId(candidate);
+        state.items[candidate.key] = ignored;
+      } else {
+        markHandled(ignored);
+      }
       queue.delete(candidate.key);
       return false;
     }
@@ -590,15 +640,21 @@ export function createEngine(deps) {
 
   async function startWaiting(ruleByName) {
     const active = () => Object.values(state.items).filter((i) => i.status === "active");
-    // Work to retry goes through the same door. A rule that is gone retires its work.
+    // Work to retry goes through the same door. A rule that is gone, or that no longer watches
+    // this repository, branch or workflow, retires its work: a retry must not reach further
+    // than the rules do now.
     for (const item of Object.values(state.items)) {
       if (item.status !== "retry") continue;
       const rule = ruleByName.get(item.rule);
-      if (!rule || rule.event !== item.event) {
+      if (!rule || !stillCovers(rule, item)) {
         await finish(item, { gaveUp: true });
         continue;
       }
       const waiting = queue.get(item.key);
+      if (item.event === "review_requested" && requestGone(item.key)) {
+        await finish(item); // reviewed after all, or withdrawn
+        continue;
+      }
       if (item.event === "review_requested" && !waiting && !reviewList?.has(item.key)) continue;
       const failsNow = failingNow.get(`pr_checks_failed:${item.rule}:${item.repo}`);
       if (item.event === "pr_checks_failed" && failsNow && !failsNow.has(item.key)) {
@@ -619,6 +675,13 @@ export function createEngine(deps) {
       if (!queue.has(key)) {
         holdUntil.delete(key);
         startProblems.delete(key);
+      }
+    }
+    // The same goes for a start that the host refused. The queue is only trusted while GitHub answers.
+    if (failing.size === 0) {
+      const waitingKeys = [...queue.keys()];
+      for (const id of Object.keys(state.notices)) {
+        if (id.startsWith("start:") && !waitingKeys.some((key) => id.startsWith(`start:${key}:`))) delete state.notices[id];
       }
     }
     const order = [...queue.values()].sort((a, b) => rank(a) - rank(b));

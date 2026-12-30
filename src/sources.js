@@ -10,6 +10,8 @@ const SHA = /^[0-9a-f]{40,64}$/;
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 /** A check that never reports must not hide a failure for ever. */
 const PENDING_GRACE_MS = 60 * 60 * 1000;
+/** Check runs are read 100 at a time, up to this many pages for one commit. */
+const CHECK_PAGES = 5;
 /** After a refused check-runs call, workflow runs are used for this long before asking again. */
 const CHECKS_RETRY_MS = 60 * 60 * 1000;
 
@@ -35,29 +37,40 @@ const search = (q) => `/search/issues?q=${encodeURIComponent(q)}&sort=updated&or
  * request leaves it when the review is submitted. The first rule that covers the
  * repository takes the request.
  *
- * @param {import("./github.js").GitHub} github @param {Rule[]} rules @param {{ includeTeamRequests: boolean }} settings
+ * GitHub's search treats internal repositories as a visibility of their own, so they get
+ * their own query when the host allows them. With `repo`, only that repository is asked
+ * for: the way to find out whether a request is gone or has only moved off the first page.
+ *
+ * @param {import("./github.js").GitHub} github @param {Rule[]} rules
+ * @param {{ includeTeamRequests: boolean, includeInternalRepos: boolean }} settings @param {string} [repo]
  * @returns {Promise<{ candidates: Candidate[], read: number, left: number }>} `read` counts the
- *   open requests on the one page that is read, `left` the ones that did not fit on it
+ *   open requests on the pages that were read, `left` the ones that did not fit on them
  */
-export async function pollReviewRequests(github, rules, settings) {
+export async function pollReviewRequests(github, rules, settings, repo) {
   const who = settings.includeTeamRequests ? "review-requested:@me" : "user-review-requested:@me";
-  const body = await github.get(search(`is:pr is:open is:private ${who}`));
-  if (!Array.isArray(body?.items)) throw new GitHubError("GitHub search returned no list", 200);
-  // An incomplete list leaves requests out, and a request that is gone means "reviewed".
-  if (body.incomplete_results === true) throw new GitHubError("GitHub search returned an incomplete list", 200);
-  const left = Math.max(0, (Number.isSafeInteger(body.total_count) ? body.total_count : 0) - body.items.length);
-  /** @type {Candidate[]} */ const out = [];
-  for (const item of body.items) {
-    const pr = parsePrUrl(item?.html_url);
-    const rule = pr && rules.find((r) => ruleCoversRepo(r, pr.repo));
-    if (!pr || !rule) continue;
-    out.push({
-      key: `review_requested:${pr.repo}#${pr.number}`, event: "review_requested", rule,
-      repo: pr.repo, number: pr.number, url: pr.url, label: `${pr.repo}#${pr.number}`,
-      revision: "requested", title: item.title, author: item.user?.login, fromBot: item.user?.type === "Bot",
-    });
+  /** @type {Map<string, Candidate>} */ const found = new Map();
+  let read = 0;
+  let left = 0;
+  for (const visibility of settings.includeInternalRepos ? ["private", "internal"] : ["private"]) {
+    const body = await github.get(search(`is:pr is:open is:${visibility} ${who}${repo ? ` repo:${repo}` : ""}`));
+    if (!Array.isArray(body?.items)) throw new GitHubError("GitHub search returned no list", 200);
+    // An incomplete list leaves requests out, and a request that is gone means "reviewed".
+    if (body.incomplete_results === true) throw new GitHubError("GitHub search returned an incomplete list", 200);
+    read += body.items.length;
+    left += Math.max(0, (Number.isSafeInteger(body.total_count) ? body.total_count : 0) - body.items.length);
+    for (const item of body.items) {
+      const pr = parsePrUrl(item?.html_url);
+      const rule = pr && rules.find((r) => ruleCoversRepo(r, pr.repo));
+      if (!pr || !rule) continue;
+      const key = `review_requested:${pr.repo}#${pr.number}`;
+      found.set(key, {
+        key, event: "review_requested", rule,
+        repo: pr.repo, number: pr.number, url: pr.url, label: `${pr.repo}#${pr.number}`,
+        revision: "requested", title: item.title, author: item.user?.login, fromBot: item.user?.type === "Bot",
+      });
+    }
   }
-  return { candidates: out, read: body.items.length, left };
+  return { candidates: [...found.values()], read, left };
 }
 
 /**
@@ -75,8 +88,14 @@ export function createCheckReader(github, now = Date.now) {
   const refusedUntil = new Map();
 
   async function checkRuns(repo, sha) {
-    const body = await github.poll(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`);
-    return (body?.check_runs ?? []).map((c) => ({
+    const all = [];
+    for (let page = 1; page <= CHECK_PAGES; page += 1) {
+      const body = await github.poll(`/repos/${repo}/commits/${sha}/check-runs?per_page=100${page > 1 ? `&page=${page}` : ""}`);
+      const runs = Array.isArray(body?.check_runs) ? body.check_runs : [];
+      all.push(...runs);
+      if (runs.length < 100) break;
+    }
+    return all.map((c) => ({
       running: c.status !== "completed", failed: FAILED.has(c.conclusion),
       link: c.app?.slug === "github-actions" && Number.isSafeInteger(c.id) ? `job:${c.id}` : "other",
     }));
@@ -89,7 +108,11 @@ export function createCheckReader(github, now = Date.now) {
       const id = `${r.workflow_id}:${r.event}`;
       if (Number.isSafeInteger(r.id) && !latest.has(id)) latest.set(id, r);
     }
-    return [...latest.values()].map((r) => ({ running: r.status !== "completed", failed: FAILED.has(r.conclusion), link: `run:${r.id}` }));
+    // A rerun keeps the run ID, so the attempt belongs to the name of what failed.
+    return [...latest.values()].map((r) => ({
+      running: r.status !== "completed", failed: FAILED.has(r.conclusion),
+      link: `run:${r.id}:${Number.isInteger(r.run_attempt) ? r.run_attempt : 1}`,
+    }));
   }
 
   return async function readChecks(repo, sha) {

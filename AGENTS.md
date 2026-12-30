@@ -47,6 +47,10 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - GitHub's search can miss a failed check for a long time. List pull requests directly.
 - GitHub's search can also answer with an incomplete list. That is a failed call, not a shorter list.
 - A 403 is not always a missing permission. It can be a passing limit, so never let one switch something off for good.
+- One page of a longer list proves nothing about what is missing from it. Ask for the missing thing before acting on its absence.
+- Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
+- A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
+- GitHub's search has `is:internal` next to `is:private`.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.
