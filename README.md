@@ -23,7 +23,7 @@ For every piece of work the plugin posts a tagged message in your channel, then 
 >
 > ⏸️ **[code-reviews]** Paused on acme/api#42
 
-Slack and Discord are supported. Slack has not run live yet, see [Known limits](#known-limits).
+Slack and Discord are supported.
 
 ## Two files, two owners
 
@@ -218,10 +218,9 @@ The limits in the table above are host settings too.
 - A workflow stopped by its time limit counts as cancelled, not failed.
 - At most 100 open review requests are looked at, the ones that have gone longest without an update. The channel is told when there are more. A review in progress whose request moves off that list is asked for by pull request and is not taken as done. If GitHub gives no answer for an hour after the run has ended, the channel is told and the next request gets its turn.
 - At most 500 check runs per commit are read.
-- The search for review requests in internal repositories has not run against a real one yet.
 - For `pr_checks_failed`, the 100 most recently updated open pull requests per repository are looked at. Each one that matches `authors` costs two requests per poll, one after another, and other work waits for them. `"*"` on a repository with many open pull requests slows everything down.
 - A repository that was renamed or moved is not followed to its new name. The channel is told, and the rule needs the new name.
-- Slack has not run on a live Gateway yet. Its messages were checked against the Slack plugin's own formatter. Discord has run live with all four events.
+- Messages go to Slack and Discord channels only. Other chat platforms, and direct messages, are not supported.
 - State is kept in `<state dir>/github-events/state.json`. An item is forgotten 30 days after its last run or after GitHub last showed it, whichever is later. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute.
 
 ## Development
