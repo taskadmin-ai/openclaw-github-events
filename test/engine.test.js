@@ -925,7 +925,8 @@ test("a repository with capital letters in its name loads again after a restart"
   h.gh.failing = [failingPr(2, SHA("2"), { repo: "Acme/Web-App" })];
   await h.tick();
   assert.equal(h.started.length, 2);
-  assert.ok(h.started.every((r) => r.message.includes("https://github.com/Acme/Web-App/pull/")), "the task has the link as GitHub writes it");
+  // The task has the link as GitHub writes it, as the whole link of its line.
+  for (const run of h.started) assert.match(run.message, /^(?:Your review is requested on|Checks failed on) https:\/\/github\.com\/Acme\/Web-App\/pull\/\d (?:\(|at )/m);
   assert.deepEqual(Object.values(JSON.parse(h.saved).items).map((i) => i.repo), ["acme/web-app", "acme/web-app"]);
   h.boot();
   await h.tick(); await h.tick();
