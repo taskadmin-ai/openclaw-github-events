@@ -157,6 +157,7 @@ export function harness(source, config = {}, deps = {}) {
       send: async (m) => {
         if (h.sendDown) throw new Error("chat is down");
         h.sent.push(m);
+        h.onSend?.(m); // a test may let something happen while a message is on its way
         return { messageId: `m${h.sent.length}` };
       },
       sessionKeyFor: (to, id) => threadSessionKey("main", to, id),
