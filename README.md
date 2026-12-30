@@ -68,7 +68,7 @@ Without a clone of this repository, for example in the CI of the repository that
 
     npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.0 path/to/github.yml acme
 
-The checker needs Node 24 or later, like the plugin.
+The checker needs Node 24.16 or later, like the plugin.
 
 There is also a [JSON schema](schema/github-events.schema.json). Editors that use the YAML language server load it from a first line like this:
 

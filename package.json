@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/taskadmin-ai/openclaw-github-events.git"
   },
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=24.16.0" },
   "files": ["index.js", "src", "bin", "schema", "examples", "openclaw.plugin.json", "README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"],
   "bin": { "openclaw-github-events-check": "bin/check-rules.js" },
   "scripts": {

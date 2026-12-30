@@ -31,8 +31,9 @@ jobs:
           tar -xzf .openclaw-sdk/openclaw-*.tgz -C .openclaw-sdk
       - run: npm run typecheck
 
-  # `engines` also allows Node 24. The types are those of the Node in .nvmrc, so the type
-  # check cannot notice an API that 24 lacks. Running the tests there can.
+  # `engines` allows Node from 24.16.0, the oldest that OpenClaw runs on. The types are those
+  # of the Node in .nvmrc, so the type check cannot notice an API that an older Node lacks.
+  # Running the tests on exactly that version can.
   oldest-node:
     name: test (Node 24)
     runs-on: ubuntu-latest
@@ -42,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 24.16.0 # the lower bound of `engines` in package.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
       - run: npm run check-example
