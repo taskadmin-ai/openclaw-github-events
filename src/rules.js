@@ -3,10 +3,11 @@
 // chat message is checked here against a narrow pattern.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { parseDocument } from "yaml";
-import { PAUSE_ICON, count } from "./messages.js";
+import { isScalar, parseDocument, visit } from "yaml";
+import { PAUSE_ICON, count, errorText } from "./messages.js";
 
 export const DEFAULT_ICONS = {
   review_requested: "👀",
@@ -18,6 +19,10 @@ export const DEFAULT_ICONS = {
 const MAX_RULES = 50;
 const MAX_WATCHES = 50;
 const MAX_INSTRUCTIONS = 8000;
+/** The largest rules file that is read. 50 rules with the longest instructions come to about 400 KiB. */
+const MAX_FILE_BYTES = 512 * 1024;
+/** An emoji can be several code points: a flag, a family, a skin tone. None is longer than this. */
+const MAX_ICON_LENGTH = 20;
 
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 /** "." and ".." are no repository names: in a request path they would point somewhere else. */
@@ -98,7 +103,7 @@ function stringList(value, pattern, field, example) {
  * @returns {{ rule?: Rule, error?: string }}
  */
 function parseRule(raw, fallback, allowedRepos) {
-  if (!Object.hasOwn(EVENT_FIELDS, raw.event)) {
+  if (typeof raw.event !== "string" || !Object.hasOwn(EVENT_FIELDS, raw.event)) {
     return { error: `\`event\` must be one of ${Object.keys(EVENT_FIELDS).join(", ")}` };
   }
   /** @type {keyof typeof EVENT_FIELDS} */ const event = raw.event;
@@ -130,9 +135,10 @@ function parseRule(raw, fallback, allowedRepos) {
 
   let icon = DEFAULT_ICONS[event];
   if (raw.icon !== undefined) {
-    if (typeof raw.icon !== "string" || !isIcon(raw.icon.trim())) return { error: "`icon` must be one emoji or one :shortcode:" };
+    if (typeof raw.icon !== "string" || [...raw.icon.trim()].length > MAX_ICON_LENGTH || !isIcon(raw.icon.trim())) return { error: "`icon` must be one emoji or one :shortcode:" };
     icon = raw.icon.trim();
-    if (icon.replace("\ufe0f", "") === PAUSE_ICON.replace("\ufe0f", "")) return { error: `\`icon\` cannot be ${PAUSE_ICON}, which marks limits and failures` };
+    // Whatever is added to it: the pause sign itself is never a rule's icon.
+    if (icon.includes(PAUSE_ICON.replace("\ufe0f", ""))) return { error: `\`icon\` cannot be ${PAUSE_ICON}, which marks limits and failures` };
   }
 
   const reportTo = raw.report_to === undefined ? fallback : parseReportTo(raw.report_to);
@@ -141,9 +147,9 @@ function parseRule(raw, fallback, allowedRepos) {
   return {
     rule: {
       name: raw.name, event, icon, reportTo,
-      repos: repos.list.map((r) => r.toLowerCase()),
+      repos: [...new Set(repos.list.map((r) => r.toLowerCase()))],
       workflows: lists.workflows, branches: lists.branches,
-      authors: lists.authors.map((a) => a.toLowerCase()),
+      authors: [...new Set(lists.authors.map((a) => a.toLowerCase()))],
       instructions: raw.instructions.trim(),
     },
   };
@@ -167,6 +173,29 @@ function watchCount(rule) {
 }
 
 /**
+ * The first key that is written twice in one mapping, made safe to show, or undefined. One
+ * pass over the document. @param {import("yaml").Document} doc
+ */
+function repeatedKey(doc) {
+  /** @type {string | undefined} */ let found;
+  visit(doc, {
+    Map(_, map) {
+      const seen = new Set();
+      for (const pair of map.items) {
+        const key = isScalar(pair.key) ? String(pair.key.value) : JSON.stringify(pair.key);
+        if (seen.has(key)) {
+          found = key.replace(/[^\w-]/g, "?").slice(0, 40);
+          return visit.BREAK;
+        }
+        seen.add(key);
+      }
+      return undefined;
+    },
+  });
+  return found;
+}
+
+/**
  * Parse a rules file. `fatal` means nothing in the file can be used. Otherwise the valid
  * rules are returned, with one problem per refused rule.
  *
@@ -178,7 +207,11 @@ export function parseRules(source, allowedRepos) {
   const none = (fatal) => ({ fatal, rules: [], problems: [] });
   /** @type {any} */ let data;
   try {
-    const doc = parseDocument(source, { uniqueKeys: true });
+    // The parser's own check for repeated keys takes time that grows with the square of their
+    // number, which a file with many keys turns into seconds. They are checked below instead.
+    const doc = parseDocument(source, { uniqueKeys: false });
+    const twice = doc.errors.length ? undefined : repeatedKey(doc);
+    if (twice !== undefined) return none(`the setting \`${twice}\` is written twice in one place`);
     if (doc.errors.length) {
       const line = doc.errors[0]?.linePos?.[0]?.line;
       return none(`it is not valid YAML${line ? ` (line ${line})` : ""}`);
@@ -205,12 +238,17 @@ export function parseRules(source, allowedRepos) {
     /** @param {string} text */
     const refuse = (text) => problems.push({
       id: `rule:${named ?? index + 1}`, rule: named, text,
-      reportTo: parseReportTo(raw?.report_to) ?? reportTo,
+      reportTo, // the file's own channel: a rule that is refused does not choose who hears about it
     });
     if (!named) return refuse(`rule number ${index + 1} needs a \`name\` in lower case letters, digits and hyphens`);
     if (names.has(named)) return refuse("another rule already has this name");
     names.add(named);
-    const { rule, error } = parseRule(raw, reportTo, allowedRepos);
+    let rule, error;
+    try {
+      ({ rule, error } = parseRule(raw, reportTo, allowedRepos));
+    } catch {
+      error = "it has a value of a kind that no setting takes"; // nothing in a file may stop the others
+    }
     if (!rule) return refuse(error ?? "it is not valid");
     if (watches + watchCount(rule) > MAX_WATCHES) return refuse(`the file watches more than ${MAX_WATCHES} workflows, branches and repositories`);
     const taken = rule.event === "pr_checks_failed" && rules.find((other) => other.event === "pr_checks_failed" && sharePullRequests(other, rule));
@@ -228,7 +266,7 @@ export function parseRules(source, allowedRepos) {
  *
  * @param {{
  *   file: string, allowedRepos: string[], lastGoodFile: string,
- *   isCommitted?: (file: string) => Promise<boolean>, logger: { info(m: string): void, warn(m: string): void },
+ *   isCommitted?: (file: string, bytes: Uint8Array) => Promise<boolean>, logger: { info(m: string): void, warn(m: string): void },
  * }} options
  */
 export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted, logger }) {
@@ -236,6 +274,8 @@ export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted
   let failures = 0;
   /** @type {ReturnType<typeof parseRules>} */
   let current = { rules: [], problems: [] };
+  /** The last content that was parsed and what came of it, so a refused file is not parsed again on every pass. */
+  let tried = { hash: "", result: /** @type {ReturnType<typeof parseRules> | undefined} */ (undefined) };
 
   async function useLastGood() {
     if (current.reportTo) return;
@@ -245,26 +285,55 @@ export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted
     } catch { /* nothing saved yet */ }
   }
 
+  /**
+   * The bytes of the rules file, or why it is not read. The path is opened without waiting and
+   * then checked through the open file, so a pipe or a device in its place can neither hang
+   * the read nor flood it, also when the path is swapped in between.
+   *
+   * @returns {Promise<{ bytes: Buffer, fatal?: undefined } | { fatal: string, bytes?: undefined }>}
+   */
+  async function read() {
+    let handle;
+    try {
+      handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      const info = await handle.stat();
+      if (!info.isFile()) return { fatal: "it is not a regular file" };
+      if (info.size > MAX_FILE_BYTES) return { fatal: `it is larger than ${MAX_FILE_BYTES / 1024} KiB` };
+      const bytes = await handle.readFile();
+      if (bytes.length > MAX_FILE_BYTES) return { fatal: `it is larger than ${MAX_FILE_BYTES / 1024} KiB` };
+      return { bytes };
+    } catch {
+      return { fatal: "it cannot be read" };
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
   return {
     /** @returns {Promise<{ reportTo?: ReportTo, rules: Rule[], problems: Problem[], changed: boolean, unreadable?: string }>} */
     async refresh() {
-      let fatal;
-      let source = "";
-      try {
-        source = await readFile(file, "utf8");
-      } catch {
-        fatal = "it cannot be read";
-      }
-      const nextHash = createHash("sha256").update(source).digest("hex");
+      const got = await read();
+      let fatal = got.fatal;
+      const bytes = got.bytes ?? Buffer.alloc(0);
+      const nextHash = createHash("sha256").update(bytes).digest("hex");
       if (!fatal && nextHash === hash) {
         failures = 0;
         return { ...current, changed: false };
       }
       let parsed;
-      if (!fatal && isCommitted && !(await isCommitted(file))) fatal = "it has changes that are not committed to Git";
+      if (!fatal && isCommitted && !(await isCommitted(file, bytes))) fatal = "it has changes that are not committed to Git";
       if (!fatal) {
-        parsed = parseRules(source, allowedRepos);
-        fatal = parsed.fatal;
+        if (tried.hash !== nextHash) {
+          let result;
+          try {
+            result = parseRules(bytes.toString("utf8"), allowedRepos);
+          } catch {
+            result = { fatal: "it cannot be understood as a rules file", rules: [], problems: [] };
+          }
+          tried = { hash: nextHash, result };
+        }
+        parsed = tried.result;
+        fatal = parsed?.fatal;
       }
       if (fatal || !parsed) {
         failures += 1;
@@ -275,9 +344,14 @@ export function createRulesStore({ file, allowedRepos, lastGoodFile, isCommitted
       failures = 0;
       hash = nextHash;
       current = parsed;
-      await mkdir(dirname(lastGoodFile), { recursive: true });
-      await writeFile(`${lastGoodFile}.tmp`, source, { mode: 0o600 });
-      await rename(`${lastGoodFile}.tmp`, lastGoodFile);
+      try {
+        await mkdir(dirname(lastGoodFile), { recursive: true });
+        await writeFile(`${lastGoodFile}.tmp`, bytes, { mode: 0o600 });
+        await rename(`${lastGoodFile}.tmp`, lastGoodFile);
+      } catch (err) {
+        // The new rules are in use either way. Only the copy for the next restart is missing.
+        logger.warn(`github-events: could not save the rules as the last good version: ${errorText(err)}`);
+      }
       logger.info(`github-events: loaded ${count(parsed.rules.length, "rule")}, refused ${parsed.problems.length}`);
       return { ...current, changed: true };
     },
