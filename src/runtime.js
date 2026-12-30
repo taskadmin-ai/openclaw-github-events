@@ -1,5 +1,6 @@
 // The parts that talk to OpenClaw: sending, sessions, runs, and files.
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { errorText } from "./messages.js";
@@ -46,21 +47,33 @@ export function createStateStore(file) {
   };
 }
 
+/** The ID Git gives a file with this content. @param {Uint8Array} bytes @param {"sha1" | "sha256"} algorithm */
+const blobId = (bytes, algorithm) => createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+
 /**
- * True when Git tracks the file and it has no local changes, so what is loaded is what was
- * committed. `run` runs a command and returns its exit code and output.
+ * True when the bytes that were read are what the last commit holds for this file, so what
+ * is loaded is what was committed. `run` runs a command and returns its exit code and output.
+ *
+ * Git is only asked to look one object up. `git status` and `git ls-files` would also run
+ * programs that the checkout's own config names (a file system monitor, content filters),
+ * and whoever can write the checkout can write that config. No transport is allowed either,
+ * so a checkout that is set up to fetch missing objects cannot start a program that way.
+ *
+ * The content is compared byte for byte. A checkout that converts line ends on the way out
+ * does not pass.
  *
  * @param {(argv: string[]) => Promise<{ code: number | null, stdout: string }>} run
  */
 export function createCommittedCheck(run) {
-  /** @param {string} file */
-  return async function isCommitted(file) {
-    /** @param {...string} args */
-    const git = (...args) => run(["git", "-C", dirname(file), ...args]);
-    const tracked = await git("ls-files", "--error-unmatch", "--", basename(file));
-    if (tracked.code !== 0) return false;
-    const status = await git("status", "--porcelain", "--", basename(file));
-    return status.code === 0 && status.stdout.trim() === "";
+  /** @param {string} file @param {Uint8Array} bytes the content that was read and will be used */
+  return async function isCommitted(file, bytes) {
+    const res = await run([
+      "git", "-c", "protocol.allow=never", "-C", dirname(file),
+      "rev-parse", "--verify", "--quiet", `HEAD:./${basename(file)}`,
+    ]);
+    const committed = res.stdout.trim();
+    if (res.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(committed)) return false;
+    return committed === blobId(bytes, committed.length === 64 ? "sha256" : "sha1");
   };
 }
 

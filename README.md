@@ -59,10 +59,10 @@ rules:
 | `workflows` | `workflow_failed` | File names in `.github/workflows`, for example `nightly.yml`. Not display names. |
 | `branches` | `workflow_failed`, `branch_updated` | Exact branch names. |
 | `authors` | `pr_checks_failed` | Whose pull requests: logins such as `octocat` or `dependabot[bot]`, or `"*"` for everyone. |
-| `icon` | optional | One emoji or `:shortcode:`. Each event has a default. ⏸️ is reserved. |
+| `icon` | optional | One emoji or a shortcode in quotes, `":rocket:"`. Each event has a default. ⏸️ is reserved. |
 | `report_to` | optional | Another channel for this rule. `slack:channel:<id>` or `discord:channel:<id>`. |
 
-A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed.
+A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed. A refused rule is announced in the channel at the top of the file. The file itself can be up to 512 KiB.
 
 Check a file before merging it. The names after the file are the owners or repositories the host allows:
 
@@ -84,7 +84,7 @@ The schema catches most mistakes while you type. The checker is the same code th
 
 The plugin reads the file on every pass, about every five seconds. A change applies to new work right away, with no reload. Work in progress finishes on the instructions it started with.
 
-By default the file is used only when Git tracks it and it has no uncommitted changes. If it cannot be used, the last good version stays active, also after a restart, and the channel is told.
+By default the file is used only when its content is exactly what the last commit in its checkout holds. If it cannot be used, the last good version stays active, also after a restart, and the channel is told.
 
 That check catches a half-finished edit. It does not prove that a change was reviewed: a commit made on the host and never pushed passes too. What rules can reach is set by the host config, not by this check.
 

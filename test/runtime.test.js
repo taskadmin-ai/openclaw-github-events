@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,20 +13,68 @@ const run = (argv) => new Promise((resolve) => {
   execFile(argv[0], argv.slice(1), (err, stdout) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout }));
 });
 
+const commit = (dir) => run(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]);
+
 test("only a committed, unmodified rules file passes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ge-git-"));
   const path = join(dir, "github.yml");
-  const check = createCommittedCheck(run);
+  const isCommitted = createCommittedCheck(run);
+  const check = async () => isCommitted(path, await readFile(path)); // as the store does: the bytes it read
   await writeFile(path, "a");
-  assert.equal(await check(path), false, "not a repository");
+  assert.equal(await check(), false, "not a repository");
   await run(["git", "-C", dir, "init", "-q"]);
-  assert.equal(await check(path), false, "not tracked");
+  assert.equal(await check(), false, "not tracked");
   await run(["git", "-C", dir, "add", "."]);
-  assert.equal(await check(path), false, "only staged");
-  await run(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]);
-  assert.equal(await check(path), true);
+  assert.equal(await check(), false, "only staged");
+  await commit(dir);
+  assert.equal(await check(), true);
   await writeFile(path, "b");
-  assert.equal(await check(path), false, "modified");
+  assert.equal(await check(), false, "modified");
+  assert.equal(await isCommitted(path, Buffer.from("a")), true, "what counts is the content that was read");
+
+  // Git can be told to stop looking at a file. The content still decides.
+  await run(["git", "-C", dir, "update-index", "--assume-unchanged", "github.yml"]);
+  assert.equal(await check(), false, "modified and marked as unchanged");
+  await run(["git", "-C", dir, "update-index", "--no-assume-unchanged", "github.yml"]);
+
+  // A tracked link to a file outside the checkout: the commit holds the link, not the content.
+  const outside = join(await mkdtemp(join(tmpdir(), "ge-out-")), "rules.yml");
+  await writeFile(outside, "elsewhere");
+  await symlink(outside, join(dir, "linked.yml"));
+  await run(["git", "-C", dir, "add", "linked.yml"]);
+  await commit(dir);
+  assert.equal(await isCommitted(join(dir, "linked.yml"), await readFile(join(dir, "linked.yml"))), false, "a link to somewhere else");
+});
+
+test("the committed check runs no program that the checkout's own Git config names", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ge-git-"));
+  const path = join(dir, "github.yml");
+  const ran = join(await mkdtemp(join(tmpdir(), "ge-ran-")), "ran");
+  const program = `${ran}.sh`;
+  await writeFile(program, `#!/bin/sh\ntouch '${ran}'\n`); // it must not wait for input: Git would wait with it
+  await chmod(program, 0o755);
+  await writeFile(path, "a");
+  await run(["git", "-C", dir, "init", "-q"]);
+  await run(["git", "-C", dir, "add", "."]);
+  await commit(dir);
+  // What someone who can write the checkout can set up: a file system monitor, a content
+  // filter for this file, and a remote to fetch missing objects from through a program.
+  await writeFile(join(dir, ".git", "info", "attributes"), "github.yml filter=planted\n");
+  for (const [key, value] of [
+    ["core.fsmonitor", program], ["filter.planted.clean", program], ["filter.planted.smudge", program],
+    ["core.sshCommand", program], ["remote.origin.url", "ssh://example.invalid/x.git"],
+    ["remote.origin.promisor", "true"], ["remote.origin.partialclonefilter", "blob:none"], ["extensions.partialClone", "origin"],
+  ]) await run(["git", "-C", dir, "config", key, value]);
+
+  const isCommitted = createCommittedCheck(run);
+  assert.equal(await isCommitted(path, await readFile(path)), true);
+  await writeFile(path, "b");
+  assert.equal(await isCommitted(path, await readFile(path)), false);
+  assert.equal(existsSync(ran), false, "no planted program ran");
+
+  // The same checkout does run it for the commands the check used before, so the setup is real.
+  await run(["git", "-C", dir, "status", "--porcelain"]);
+  assert.equal(existsSync(ran), true, "git status runs it");
 });
 
 test("the state file: missing is a fresh start, damaged stops", async () => {
