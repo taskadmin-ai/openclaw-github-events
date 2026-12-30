@@ -40,7 +40,7 @@ export function fakeGitHub() {
     calls: [], down: false, status: 0, headers: {}, visibility: { "acme/web": "private", "acme/api": "private" },
     reviews: [], failing: [], runs: [], jobs: {}, heads: { main: SHA("a") }, prState: "open", comments: [], commentsDown: false,
     missingWorkflow: false, noChecks: false, etagHits: 0, incomplete: false, reviewTotal: undefined,
-    pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false, commentStatus: 0, reactionStatus: 0,
+    pageSize: 100, repoSearchDown: false, pullDown: false, otherTeams: false, commentStatus: 0, reactionStatus: 0, message: undefined, pullStatus: 0,
   };
   const pr = (p) => ({
     html_url: `https://github.com/${p.repo ?? "acme/web"}/pull/${p.n}`, node_id: `N${p.n}`, title: p.title ?? "A title",
@@ -52,7 +52,7 @@ export function fakeGitHub() {
     if (gh.down) throw new TypeError("network");
     const reply = (body, status = 200, headers = {}) =>
       new Response(status === 204 || status === 304 ? null : JSON.stringify(body), { status, headers: { ...gh.headers, ...headers } });
-    if (gh.status) return reply({}, gh.status);
+    if (gh.status) return reply(gh.message ? { message: gh.message } : {}, gh.status);
     let m;
     if (path.startsWith("/search/issues")) {
       if (gh.incomplete) return reply({ total_count: gh.reviews.length, incomplete_results: true, items: [] });
@@ -98,6 +98,7 @@ export function fakeGitHub() {
     if (path === "/user") return reply({ login: "Octobot" });
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path))) {
       if (gh.pullDown) return reply({}, 502);
+      if (gh.pullStatus) return reply({}, gh.pullStatus);
       // `viaTeam` marks a request that reaches the account through one of its teams.
       const request = gh.reviews.find((p) => (p.repo ?? "acme/web") === m[1] && String(p.n) === m[2]);
       return reply({
@@ -109,7 +110,7 @@ export function fakeGitHub() {
     if (/\/issues\/\d+\/comments/.test(path)) {
       if (init.method === "GET") return reply(gh.comments);
       if (gh.commentsDown) return reply({}, 502);
-      if (gh.commentStatus) return reply({}, gh.commentStatus);
+      if (gh.commentStatus) return reply(gh.message ? { message: gh.message } : {}, gh.commentStatus);
       gh.comments.push({ ...JSON.parse(init.body), user: { login: "Octobot" } }); // written by the token's account
       return reply({ id: gh.comments.length }, 201);
     }

@@ -33,7 +33,7 @@ import {
  *   doneAt?: number, seenAt?: number, startedAt?: number, endedAt?: number, outcome?: "ok" | "error",
  *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
  *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
- *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean,
+ *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean, answered?: boolean,
  *   startFailures?: number, notBefore?: number, followUpAt?: number,
  * }} Item
  */
@@ -191,9 +191,11 @@ export function createEngine(deps) {
             await act();
             notice[flag] = true;
           } catch (err) {
-            // A pull request that is gone or locked will not take the comment later either. A
-            // missing permission is different: that is for the operator to fix, so it is tried again.
-            const final = flag === "commented" && err instanceof GitHubError && !err.needs && [403, 404, 410, 422].includes(err.status);
+            // A pull request that is gone will not take the comment later either. A 403 can be a
+            // lock, which lasts, or a passing limit or sign-on rule, which does not: it is given up
+            // after a day. A missing permission is for the operator to fix, so it is tried on.
+            const final = flag === "commented" && err instanceof GitHubError &&
+              ([404, 410, 422].includes(err.status) || (err.status === 403 && !err.needs && now() - notice.at > 24 * HOUR));
             if (final) notice.commented = true;
             logger.warn(`github-events: ${final ? "gave up on the pull request comment for" : `could not ${flag === "sent" ? "post" : "comment"}`} notice ${id}: ${errorText(err)}`);
           }
@@ -539,6 +541,7 @@ export function createEngine(deps) {
     item.doneAt = now();
     item.attempt = 0;
     delete item.runId;
+    delete item.answered;
     markHandled(item);
     queue.delete(item.key);
     if (item.event === "review_requested" && !gaveUp && item.round >= settings.maxReviewRounds) item.checkLimit = true;
@@ -569,10 +572,6 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      if (item.event === "review_requested" && requestGone(item.key)) {
-        await finish(item);
-        continue;
-      }
       if (item.outcome === undefined && item.runId && item.sessionKey) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
         const age = now() - (item.startedAt ?? now());
@@ -583,6 +582,16 @@ export function createEngine(deps) {
           item.outcome = status;
           item.endedAt = now();
         }
+      }
+      // The review is in, or the request was withdrawn. That is remembered: the request can
+      // be back before the run has ended, and it is then a new round, not a review that failed.
+      if (item.event === "review_requested" && requestGone(item.key)) item.answered = true;
+      if (item.event === "review_requested" && item.answered) {
+        // A run that still works keeps its slot until it ends: closing and reopening a pull
+        // request must not stack up runs.
+        if (item.outcome === undefined && item.runId) continue;
+        await finish(item);
+        continue;
       }
       if (item.outcome === undefined) continue;
       const endedAt = item.endedAt ?? 0; // set together with the outcome
@@ -633,7 +642,10 @@ export function createEngine(deps) {
         delete item.checkLimit;
         if (pr?.state === "open") announceReviewLimit(item, ruleByName.get(item.rule));
       } catch (err) {
-        if (err instanceof GitHubError && err.status >= 300 && err.status < 500) delete item.checkLimit;
+        // Only an answer that will not change ends the lookup: moved or gone. A refusal can
+        // pass, and giving up on it would lose the message that the limit is reached.
+        const final = err instanceof GitHubError && ((err.status >= 300 && err.status < 400) || err.status === 404 || err.status === 410);
+        if (final) delete item.checkLimit;
         else item.followUpAt = now() + MINUTE;
       }
     }
@@ -654,7 +666,9 @@ export function createEngine(deps) {
       state.days = { date: today, runs: {} };
       resolve("daily:");
     }
-    return state.days.runs[rule] ?? 0;
+    // Only a count that was saved. A rule may be named like something every object has,
+    // "constructor" for one, and that must not be taken for its count.
+    return Object.hasOwn(state.days.runs, rule) ? Number(state.days.runs[rule]) || 0 : 0;
   }
 
   /**

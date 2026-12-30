@@ -1,5 +1,6 @@
 // The parts that talk to OpenClaw: sending, sessions, runs, and files.
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { errorText } from "./messages.js";
@@ -46,21 +47,44 @@ export function createStateStore(file) {
   };
 }
 
+/** What Git gets for a lookup, so that it cannot become a fetch. See `createCommittedCheck`. */
+const GIT_LOOKUP_ENV = { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
+
+/** The ID Git gives a file with this content. @param {Uint8Array} bytes @param {"sha1" | "sha256"} algorithm */
+const blobId = (bytes, algorithm) => createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+
 /**
- * True when Git tracks the file and it has no local changes, so what is loaded is what was
- * committed. `run` runs a command and returns its exit code and output.
+ * True when the bytes that were read are what the last commit holds for this file, so what
+ * is loaded is what was committed. `run` runs a command and returns its exit code and output.
  *
- * @param {(argv: string[]) => Promise<{ code: number | null, stdout: string }>} run
+ * Git is only asked to look one object up. `git status` and `git ls-files` would also run
+ * programs that the checkout's own config names (a file system monitor, content filters),
+ * and whoever can write the checkout can write that config.
+ *
+ * A lookup can still turn into a fetch: when an object is missing and the checkout names a
+ * remote to get it from, Git starts whatever program that remote's transport uses. A
+ * `protocol.allow` setting on the command line does not stop that, because the checkout can
+ * hold a more specific `protocol.<name>.allow`. Two environment variables do, and no config
+ * overrides them: `GIT_ALLOW_PROTOCOL` set to nothing allows no transport, and
+ * `GIT_NO_LAZY_FETCH` stops the fetch of a missing object before it starts. Older Git
+ * versions only know the first, so both are set. `run` has to pass them on.
+ *
+ * The content is compared byte for byte. A checkout that converts line ends on the way out
+ * does not pass.
+ *
+ * @param {(argv: string[], env: Record<string, string>) => Promise<{ code: number | null, stdout: string }>} run
+ *   runs a command with these variables added to its environment
  */
 export function createCommittedCheck(run) {
-  /** @param {string} file */
-  return async function isCommitted(file) {
-    /** @param {...string} args */
-    const git = (...args) => run(["git", "-C", dirname(file), ...args]);
-    const tracked = await git("ls-files", "--error-unmatch", "--", basename(file));
-    if (tracked.code !== 0) return false;
-    const status = await git("status", "--porcelain", "--", basename(file));
-    return status.code === 0 && status.stdout.trim() === "";
+  /** @param {string} file @param {Uint8Array} bytes the content that was read and will be used */
+  return async function isCommitted(file, bytes) {
+    const res = await run([
+      "git", "-c", "protocol.allow=never", "-C", dirname(file),
+      "rev-parse", "--verify", "--quiet", `HEAD:./${basename(file)}`,
+    ], GIT_LOOKUP_ENV);
+    const committed = res.stdout.trim();
+    if (res.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(committed)) return false;
+    return committed === blobId(bytes, committed.length === 64 ? "sha256" : "sha1");
   };
 }
 
