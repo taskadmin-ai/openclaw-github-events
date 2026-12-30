@@ -44,8 +44,9 @@ export default definePluginEntry({
 
         const dir = join(ctx.stateDir, PLUGIN_ID);
         const github = createGitHub({ token: /** @type {string} */ (settings.githubToken) });
-        const isCommitted = createCommittedCheck(async (argv) => {
-          const res = await runPluginCommandWithTimeout({ argv, timeoutMs: 15_000 });
+        const isCommitted = createCommittedCheck(async (argv, env) => {
+          // The whole environment, so that Git is still found, with the check's own variables on top.
+          const res = await runPluginCommandWithTimeout({ argv, timeoutMs: 15_000, env: { ...process.env, ...env } });
           return { code: res.code, stdout: res.stdout };
         });
         const engine = createEngine({

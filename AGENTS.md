@@ -52,6 +52,10 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
+- Never run `git status`, `git ls-files`, `git diff` or `git add` in a checkout that someone less trusted can write. Git runs programs that the checkout's own config names: a file system monitor, content filters. Look objects up with `git rev-parse` instead. A lookup becomes a fetch when an object is missing, and the checkout can allow a transport for itself, so set `GIT_ALLOW_PROTOCOL` to nothing and `GIT_NO_LAZY_FETCH=1` in the environment: no config overrides those.
+- A path is not a file until the open file says so. Open without waiting, check the handle, then read: a pipe hangs a plain read, and a device never ends.
+- The YAML parser's check for repeated keys is quadratic. Keep `uniqueKeys` off and use `repeatedKey()`.
+- A YAML value can be a list or a map where text is expected. Check the type before using it as a key or comparing it.
 - Fine-grained tokens cannot read check runs. Keep the fallback to workflow runs.
 - A runner that is shut down also reports `failure`. Look for a failed step.
 - A fork's own `main` also shows up as `head_branch: main`. Compare the head repository.
