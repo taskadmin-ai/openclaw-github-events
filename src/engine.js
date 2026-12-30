@@ -112,7 +112,8 @@ export function assertState(state) {
     const at = `the item ${JSON.stringify(key).slice(0, 80)}`;
     need(isMap(item) && item.key === key && SAVED_EVENTS.has(item.event), at);
     need(typeof item.repo === "string" && SAVED_REPO.test(item.repo) && key.includes(item.repo), `the repository of ${at}`);
-    need(item.url === undefined || (typeof item.url === "string" && item.url.startsWith(`https://github.com/${item.repo}/`) && !/[\s<>|]/.test(item.url)), `the link of ${at}`);
+    // The link is as GitHub writes it, with the capital letters of the real name. The saved repository is in lower case.
+    need(item.url === undefined || (typeof item.url === "string" && item.url.toLowerCase().startsWith(`https://github.com/${item.repo}/`) && !/[\s<>|]/.test(item.url)), `the link of ${at}`);
     need(optionalCount(item.number) && optionalCount(item.reactionId) && optionalCount(item.round) && optionalCount(item.attempt), `a number of ${at}`);
     need(item.links === undefined || (Array.isArray(item.links) && item.links.every((/** @type {unknown} */ l) => typeof l === "string" && !/[\s<>|]/.test(l))), `the links of ${at}`);
     need(item.reportTo === undefined || isReportTo(item.reportTo), `the channel of ${at}`);

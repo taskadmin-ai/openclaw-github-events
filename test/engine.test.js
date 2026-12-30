@@ -916,6 +916,23 @@ test("a saved state that this plugin could not have written stops it, and nothin
   assert.equal(fine.failures.at(-1), "ok", "its own state loads");
 });
 
+test("a repository with capital letters in its name loads again after a restart", async () => {
+  // GitHub writes links with the real name. The plugin saves the repository in lower case.
+  const h = harness(file(REVIEWS, DEPS.replace("[acme/web]", "[Acme/Web-App]")), { maxInFlight: 2 });
+  h.gh.visibility["acme/web-app"] = "private";
+  await h.tick();
+  h.gh.reviews = [{ n: 1, repo: "Acme/Web-App" }];
+  h.gh.failing = [failingPr(2, SHA("2"), { repo: "Acme/Web-App" })];
+  await h.tick();
+  assert.equal(h.started.length, 2);
+  assert.ok(h.started.every((r) => r.message.includes("https://github.com/Acme/Web-App/pull/")), "the task has the link as GitHub writes it");
+  assert.deepEqual(Object.values(JSON.parse(h.saved).items).map((i) => i.repo), ["acme/web-app", "acme/web-app"]);
+  h.boot();
+  await h.tick(); await h.tick();
+  assert.equal(h.failures.at(-1), "ok", "its own state is not refused");
+  assert.equal(h.started.length, 2, "and nothing starts twice");
+});
+
 test("a run that the host started without naming it ends by time", async () => {
   const h = harness(file(DOCS), { jobTimeoutSeconds: 300 });
   await h.tick();
