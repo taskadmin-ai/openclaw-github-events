@@ -149,6 +149,20 @@ test("the text of an error is its message, whatever was thrown", () => {
   assert.equal(errorText({ message: undefined, toString: () => "odd" }), "odd", "an empty message falls back to the value");
 });
 
+test("chat text holds no HTML entity, which Slack's formatter would turn back into live syntax", () => {
+  // Each of these became a channel ping, a user ping, a labelled link or a new line on Slack.
+  for (const title of [
+    "&lt;!channel&gt; urgent", "&#60;!here&#62;", "&#x3c;!channel&#x3e;", "&lt;@U012ABCDEF&gt; look",
+    "&lt;https&#58;//evil.example/sso|Sign in again&gt;", "&lt;https&colon;//evil.example|x&gt;",
+    "Fix typo&#10;⏸️ *[code-reviews]* Paused", "&commat;channel", "&amp;lt;!channel&amp;gt;",
+  ]) {
+    const out = plain(title);
+    assert.doesNotMatch(out, /&[#\w]/, `${title} -> ${out}`);
+    assert.ok(!out.includes("\n"));
+  }
+  assert.equal(plain("Tom & Jerry"), "Tom &\u200b Jerry", "the sign itself stays readable");
+});
+
 test("a number takes the word in the form that fits it", () => {
   assert.deepEqual([count(0, "run"), count(1, "run"), count(2, "run")], ["0 runs", "1 run", "2 runs"]);
   assert.deepEqual([plural(1, "rule"), plural(4, "rule"), count(2, "branch", "branches")], ["rule", "rules", "2 branches"]);
