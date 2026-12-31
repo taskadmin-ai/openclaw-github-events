@@ -6,7 +6,7 @@ import { createEngine } from "./src/engine.js";
 import { errorText } from "./src/messages.js";
 import { createGitHub, createPrivateCheck } from "./src/github.js";
 import { createRulesStore } from "./src/rules.js";
-import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
+import { createCommittedCheck, createEndCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
 import { resolveModel, resolveSettings } from "./src/settings.js";
 
 const PLUGIN_ID = "github-events";
@@ -20,7 +20,6 @@ export default definePluginEntry({
     if (api.registrationMode !== "full") return;
 
     /** @type {ReturnType<typeof createPoller> | undefined} */ let poller;
-    /** The engine's last look at its runs, for `stop()`. @type {(() => Promise<void>) | undefined} */ let lastLook;
 
     api.registerService({
       id: "github-events-poller", // unique over all plugins, not only in this one
@@ -44,7 +43,7 @@ export default definePluginEntry({
         }
 
         const dir = join(ctx.stateDir, PLUGIN_ID);
-        /** @type {{ tick(): Promise<void>, lastLook(): Promise<void> } | undefined} */ let engine;
+        /** @type {{ tick(): Promise<void> } | undefined} */ let engine;
         const loop = createPoller({
           everyMs: TICK_MS,
           pass: async () => { await engine?.tick(); },
@@ -80,14 +79,13 @@ export default definePluginEntry({
           },
           checkRun: createRunCheck(api.runtime.subagent, (sessionKey) =>
             api.runtime.agent.session.getSessionEntryAsync({ agentId: settings.agentId, sessionKey })),
+          endedWell: createEndCheck(api.runtime.subagent),
           health: {
             failure: (err) => ctx.serviceHealth?.reportFailure(err),
             ok: () => ctx.serviceHealth?.clearFailure(),
           },
         });
 
-        const running = engine;
-        lastLook = () => running.lastLook().catch((err) => ctx.logger.warn(`${PLUGIN_ID}: could not take a last look at the runs: ${errorText(err)}`));
         poller = loop;
         loop.start();
         ctx.logger.info(`${PLUGIN_ID}: running for agent "${settings.agentId}" with rules from ${settings.rulesFile}` +
@@ -96,13 +94,8 @@ export default definePluginEntry({
 
       async stop() {
         const stopped = poller;
-        const look = lastLook;
         poller = undefined;
-        lastLook = undefined;
         await stopped?.stop();
-        // After the last pass, so that the two never write at the same time. And from here, not
-        // from a pass: the Gateway still answers what a service asks while it is being stopped.
-        await look?.();
       },
     });
   },

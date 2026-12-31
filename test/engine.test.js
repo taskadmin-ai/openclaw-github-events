@@ -1166,43 +1166,67 @@ test("a review that was cut off by a restart is tried again only when its reques
 });
 
 test("a run that ended well just before the restart is not started again", async () => {
-  // A restart waits for the run and follows within a moment of its end, sooner than the next
-  // pass. Afterwards OpenClaw answers "running" for it, as for a run that was cut off.
+  // A restart waits for the run and follows within a second of its end, sooner than the next
+  // pass. Afterwards OpenClaw answers "running" for it, as for a run that was cut off. Its
+  // session knows how it ended.
   const h = harness(file(DOCS));
   await h.tick();
   h.gh.heads.main = SHA("b"); await h.tick();
   h.end(); // no pass has seen this yet
-  await h.lastLook();
-  assert.equal(JSON.parse(h.saved).items["branch_updated:docs:acme/web:main"].outcome, "ok", "saved, because nothing else survives the restart");
-  h.runs.run1 = "running";
   h.restart();
   await h.tick(); await h.tick();
   assert.equal(h.started.length, 1);
   assert.equal(h.engine.state.items["branch_updated:docs:acme/web:main"].status, "done");
   assert.deepEqual(h.paused(), []);
+  assert.ok(h.logs.some((m) => /had ended well before a restart/.test(m)));
 });
 
-test("the last look leaves a run that still works to the restart, and takes no longer than a moment", async () => {
-  const h = harness(file(REVIEWS), { maxInFlight: 20 });
-  h.gh.reviews = Array.from({ length: 12 }, (_, i) => ({ n: i + 1 }));
+test("while the host cannot say how a run ended, the engine asks again, but not for ever", async () => {
+  const key = "branch_updated:docs:acme/web:main";
+  const h = harness(file(DOCS));
   await h.tick();
-  assert.equal(h.started.length, 12);
-  await h.lastLook();
-  assert.equal(Object.values(h.engine.state.items).filter((i) => i.outcome !== undefined).length, 0, "none of them has ended");
-  // Asking takes half a second each, and the Gateway allows five seconds for the whole stop.
-  for (const id of Object.keys(h.runs)) h.runs[id] = "ok";
-  h.checkMs = 500;
-  const before = h.clock;
-  await h.lastLook();
-  assert.ok(h.clock - before <= 2500, `it took ${h.clock - before} ms`);
-  assert.ok(Object.values(h.engine.state.items).some((i) => i.outcome === "ok"));
+  h.gh.heads.main = SHA("b"); await h.tick();
+  h.end();
+  h.restart();
+  h.sessionDown = true; // the host is still starting
+  await h.tick(5000); await h.tick(5000);
+  assert.deepEqual([h.started.length, h.engine.state.items[key].status], [1, "active"], "nothing is decided yet");
+  h.sessionDown = false;
+  await h.tick(5000);
+  assert.deepEqual([h.started.length, h.engine.state.items[key].status], [1, "done"]);
+
+  // A host that never answers must not hold the slot for good.
+  const stuck = harness(file(DOCS));
+  await stuck.tick();
+  stuck.gh.heads.main = SHA("b"); await stuck.tick();
+  stuck.end();
+  stuck.restart();
+  stuck.sessionDown = true;
+  for (let i = 0; i < 4; i += 1) await stuck.tick();
+  assert.equal(stuck.started.length, 1, "inside five minutes");
+  await stuck.tick(); await stuck.tick();
+  assert.equal(stuck.started.length, 2, "then it counts as cut off, as before");
+});
+
+test("a run that went on under another ID is tried again after a restart, whatever its session says", async () => {
+  // Its session shows how the first part ended. The part that waited for subagents was cut off.
+  const key = "branch_updated:docs:acme/web:main";
+  const h = harness(file(DOCS));
+  await h.tick();
+  h.gh.heads.main = SHA("b"); await h.tick();
+  h.runs.run1 = "yielded"; await h.tick(5000);
+  assert.equal(h.engine.state.items[key].yielded, true);
+  h.sessions.run1 = "stop";
+  h.restart();
+  await h.tick();
+  assert.equal(h.started.length, 2);
+  assert.equal(h.engine.state.items[key].yielded, undefined, "the new run starts without it");
 });
 
 test("a review run that ended without a review before the restart is still tried again", async () => {
   const h = harness(file(REVIEWS));
   h.gh.reviews = [{ n: 1 }]; await h.tick();
-  h.end(); await h.lastLook();
-  h.runs.run1 = "running";
+  h.end();
   h.restart();
   await h.tick(); await h.tick();
   assert.equal(h.started.length, 2, "the request is still open, so the review did not get done");
