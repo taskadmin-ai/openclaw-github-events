@@ -11,6 +11,7 @@ The parts that are not about GitHub now come from [openclaw-events-core](https:/
 - A rule that is refused keeps its place. Work that waits for it goes on when the rule is repaired, and the notice says so.
 - Two mistakes in the host config now stop the plugin with a message. One is a `GH_TOKEN` that did not resolve while `GITHUB_TOKEN` is set: the plugin used the other token without a word. The other is a `model` that is not text.
 - A run that ended well just before a restart is recognized in one more case: when the last message in its session belongs to no run.
+- The package attached to a release now also downloads the shared part, from GitHub's releases. For 0.1.5 the npm registry was enough. A host that reaches the npm registry but not GitHub's releases can no longer install it that way.
 
 ## 0.1.5
 

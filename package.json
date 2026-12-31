@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "check-example": "node bin/check-rules.js examples/github.yml"
   },
-  "dependencies": { "openclaw-events-core": "https://github.com/taskadmin-ai/openclaw-events-core/releases/download/v0.2.0/openclaw-events-core-0.2.0.tgz" },
+  "dependencies": { "openclaw-events-core": "https://github.com/taskadmin-ai/openclaw-events-core/releases/download/v0.2.1/openclaw-events-core-0.2.1.tgz" },
   "peerDependencies": { "openclaw": ">=2026.12.18" },
   "peerDependenciesMeta": { "openclaw": { "optional": true } },
   "devDependencies": { "@types/node": "^26", "typescript": "^7" },
