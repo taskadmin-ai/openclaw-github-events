@@ -1,6 +1,6 @@
 {
   "name": "openclaw-github-events",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Starts OpenClaw agent runs from GitHub events: review requests, failed workflows, failing pull requests and branch updates.",
   "type": "module",
   "license": "MIT",

@@ -2,6 +2,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.2.0
+
+The parts that are not about GitHub now come from [openclaw-events-core](https://github.com/taskadmin-ai/openclaw-events-core), which other event plugins use as well. Rules files, the names and defaults of the host settings, and the opening messages stay as they were. Install it over 0.1.5 like any other version.
+
+- The state file gets another form at the first start. Work in progress, rounds, tries, daily counts, threads and notices are taken over. The old file is kept next to it as `state.before-upgrade.json`.
+- Going back to 0.1.5 needs that file. Stop the Gateway, install 0.1.5, copy `state.before-upgrade.json` over `state.json`, and start it. What was done since the upgrade is not in that file, so some of it can be done again. Without this step 0.1.5 does not start, and says that the saved state cannot be used.
+- A rule that is refused keeps its place. Work that waits for it goes on when the rule is repaired, and the notice says so.
+- Two mistakes in the host config now stop the plugin with a message. One is a `GH_TOKEN` that did not resolve while `GITHUB_TOKEN` is set: the plugin used the other token without a word. The other is a `model` that is not text.
+- A run that ended well just before a restart is recognized in one more case: when the last message in its session belongs to no run.
+
 ## 0.1.5
 
 - A run that ends well just before a restart of the Gateway is no longer started a second time. A planned restart waits for running work and follows within a second of its end, before the plugin has looked again. Afterwards OpenClaw answers for such a run as for one that still works, so 0.1.4 took it for one that the restart had cut off. This was so for failed workflows, failing pull requests and updated branches. A review was not repeated, because its request was gone. The plugin now asks the run's session how it ended. That also covers a process that was killed.

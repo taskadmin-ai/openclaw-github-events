@@ -1353,6 +1353,33 @@ test("a retry never reaches further than the rules and the host do now", async (
   assert.equal(r.started.length, 1);
 });
 
+test("a retry in a new process whose first poll fails asks about its own repository, and says nothing false", async () => {
+  const h = harness(file(REVIEWS));
+  h.gh.reviews = [{ n: 1 }]; await h.tick();
+  h.end("error");
+  for (let i = 0; i < 2; i += 1) await h.tick(5000); // the run has failed, and its retry waits
+  const before = h.gh.calls.length;
+  h.boot();
+  h.gh.status = 502;
+  for (let i = 0; i < 2; i += 1) await h.tick();
+  h.gh.status = 0;
+  for (let i = 0; i < 4; i += 1) await h.tick();
+  assert.ok(!h.gh.calls.slice(before).some((c) => /\/repos\/(\/|$)/.test(c)), "no question about a repository without a name");
+  assert.deepEqual(h.paused(), []);
+  assert.equal(h.started.length, 2);
+
+  const d = harness(file(DEPS));
+  await d.tick();
+  d.gh.failing = [failingPr(1, SHA("1"))]; await d.tick();
+  d.end("error"); d.boot(); d.gh.status = 502;
+  const asked = d.gh.calls.length;
+  for (let i = 0; i < 3; i += 1) await d.tick();
+  assert.ok(!d.gh.calls.slice(asked).some((c) => /\/repos\/(\/|$)/.test(c)));
+  d.gh.status = 0;
+  for (let i = 0; i < 3; i += 1) await d.tick();
+  assert.deepEqual([d.started.length, d.paused().length], [2, 0]);
+});
+
 test("a stuck review does not stay a problem after its rule is removed", async () => {
   const h = harness(file(REVIEWS, DOCS), { maxAttempts: 1 });
   h.gh.reviews = [{ n: 1 }];

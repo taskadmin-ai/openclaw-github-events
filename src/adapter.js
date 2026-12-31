@@ -222,7 +222,9 @@ export function createGitHubAdapter({ github, isPrivate, settings, logger, now =
     },
 
     async confirm(found, { retry, data }) {
-      const repo = found.scope ?? "";
+      // From what is saved with the work. A retry can be here before its feed was read again.
+      const repo = found.data?.repo;
+      if (!repo) return { aside: true };
       if (!(await isPrivate(repo))) return { aside: true, problem: { id: "public", reason: `${code(repo)} is not a private repository that I'm allowed to use, so I skip its events.`, safe: true, next: "" } };
       if (retry) return found;
       const asked = shown(found);
@@ -375,7 +377,7 @@ export function upgradeState(old) {
       ? Object.keys(watches).find((id) => id.startsWith(`pr_checks_failed:${i.rule}:${repo}:`)) ?? `pr_checks_failed:${i.rule}:${repo}:` : key;
     if (skipped && watches[watchId]) (watches[watchId].data.skipped ??= {})[key] = skipped;
     items[key] = {
-      doneAt: 0, attempt: 0, round: 0, ...rest, watchId, at: i.startedAt ?? i.doneAt ?? 0, data: dataOf(/** @type {any} */ ({ repo, number, covers, links, workflow, branch })),
+      doneAt: 0, attempt: 0, round: 0, ...rest, watchId, scope: repo, at: i.startedAt ?? i.doneAt ?? 0, data: dataOf(/** @type {any} */ ({ repo, number, covers, links, workflow, branch })),
       ...(reactionId == null ? {} : { mark: { reactionId } }), ...(checkLimit ? { limitCheck: true } : {}),
       ...(threadDay ? { openedAt: Date.parse(threadDay) } : {}), ...(i.event === REVIEWS ? { open: true } : {}),
     };
