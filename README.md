@@ -111,10 +111,12 @@ When a rule changes, work in progress finishes, but nothing is retried in a repo
 | Review rounds per pull request | 12 | `maxReviewRounds` |
 | Fix runs per pull request | 3 | `maxFixAttempts` |
 | Tries when a run crashes or ends without a result | 3 | `maxAttempts` |
-| Runs per rule and UTC day | 100 for reviews, 25 for the rest | `maxRunsPerRulePerDay` |
+| Runs per rule and UTC day | 200 | `maxRunsPerRulePerDay` |
 | Runs at once | 1 | `maxInFlight` |
 
 Failed workflows and failing pull requests never take more than one of those slots, so they cannot crowd out reviews.
+
+The daily limit is high on purpose. It is there to stop a runaway, not normal work. Work over it stays in line for the next day.
 
 **When the plugin stops or skips work, it says so.** The message comes from the plugin's own code, not from a model, so it appears even when the agent is the problem. That covers limits, runs that keep failing, refused rules, a rules file that cannot be read, missing workflows and branches, and GitHub trouble that lasts ten minutes. Each is posted once. When it concerns one pull request, the plugin also comments there.
 
