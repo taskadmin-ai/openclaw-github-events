@@ -835,7 +835,7 @@ export function createEngine(deps) {
       queue.delete(candidate.key);
       return false;
     }
-    const cap = settings.maxRunsPerDay(rule.event);
+    const cap = settings.maxRunsPerDay;
     if (runsToday(rule.name) >= cap) {
       announce(`daily:${rule.name}`, {
         reportTo: rule.reportTo,

@@ -6,8 +6,8 @@ function text(value) {
   return typeof value === "string" && value.trim() !== "" && !value.includes("${") ? value.trim() : undefined;
 }
 
-/** Runs per rule and day unless the host sets one number for every event. @type {Record<string, number>} */
-const DAILY_DEFAULTS = { review_requested: 100, workflow_failed: 25, pr_checks_failed: 25, branch_updated: 25 };
+/** Runs per rule and day. High on purpose: it is there to stop a runaway, not normal work. */
+const DAILY_DEFAULT = 100;
 
 /** An owner, a repository, or every repository of an owner. */
 const ALLOWED_REPO = /^[a-z0-9][a-z0-9-]{0,38}(?:\/(?:\*|(?!\.{1,2}$)[a-z0-9._-]{1,100}))?$/;
@@ -56,7 +56,7 @@ export function resolveSettings(raw = {}, env = {}) {
     }
   }
 
-  const daily = int("maxRunsPerRulePerDay", 0, 1);
+  const daily = int("maxRunsPerRulePerDay", DAILY_DEFAULT, 1);
   const githubToken = given("githubToken");
   return {
     problems,
@@ -69,8 +69,7 @@ export function resolveSettings(raw = {}, env = {}) {
     agentId: raw.agentId === undefined ? "main" : given("agentId") ?? "main",
     model: typeof raw.model === "string" ? raw.model.trim() : "",
     maxInFlight: int("maxInFlight", 1, 1),
-    /** @param {string} event */
-    maxRunsPerDay: (event) => daily || DAILY_DEFAULTS[event] || 25,
+    maxRunsPerDay: daily,
     maxReviewRounds: int("maxReviewRounds", 12, 1),
     maxFixAttempts: int("maxFixAttempts", 3, 1),
     maxAttempts: int("maxAttempts", 3, 1),
