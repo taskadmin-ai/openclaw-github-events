@@ -25,6 +25,8 @@ For every piece of work the plugin posts a tagged message in your channel, then 
 
 Slack and Discord are supported.
 
+The [announcement](https://www.taskadmin.ai/blog/github-events-for-openclaw) walks through complete rules, and the [overview](https://www.taskadmin.ai/software/github-events) sums the plugin up on one page.
+
 ## Two files, two owners
 
 **The rules file** says what starts the agent and what it does. It belongs to the team, in a Git repository where changes are reviewed.
