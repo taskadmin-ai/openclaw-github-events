@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPoller } from "../src/runtime.js";
+import { createPoller } from "openclaw-events-core";
 import { DEPS, DOCS, NIGHTLY, REVIEWS, SHA, T0, file, harness } from "./helpers.js";
 
 const failingPr = (n, sha, more = {}) => ({ n, sha, author: "dependabot[bot]", ...more });
@@ -929,20 +929,20 @@ test("a saved state that this plugin could not have written stops it, and nothin
   const key = "review_requested:acme/web#1";
   for (const [what, change] of [
     ["items is no map", (s) => { s.items = null; }],
-    ["a repository that is a path", (s) => { s.items[key].repo = "acme/web/../../user/emails?"; }],
-    ["a repository the key does not name", (s) => { s.items[key].repo = "other/secret"; }],
+    ["a repository that is a path", (s) => { s.items[key].data.repo = "acme/web/../../user/emails?"; }],
+    ["a repository the key does not name", (s) => { s.items[key].data.repo = "other/secret"; }],
     ["a link to another site", (s) => { s.items[key].url = "https://evil.example/acme/web/pull/1"; }],
     ["a link with chat syntax in it", (s) => { s.items[key].url = "https://github.com/acme/web/pull/1|x> <!channel>"; }],
     ["a thread on another platform", (s) => { s.items[key].thread.channel = "teams"; }],
-    ["a notice for a repository that is a path", (s) => { s.notices.x = { text: "t", sent: true, commented: false, comment: { repo: "../user", number: 1, body: "b", marker: "m" } }; }],
-    ["a notice to a channel of no known kind", (s) => { s.notices.x = { text: "<!channel>", sent: false, commented: true, reportTo: { channel: "anywhere", id: "C1" } }; }],
+    ["a notice for a repository that is a path", (s) => { s.notices.x = { text: "t", sent: true, noted: false, note: { repo: "../user", number: 1, body: "b", marker: "m" } }; }],
+    ["a notice to a channel of no known kind", (s) => { s.notices.x = { text: "<!channel>", sent: false, reportTo: { channel: "anywhere", id: "C1" } }; }],
   ]) {
     const h = await good();
     const saved = JSON.parse(h.saved); change(saved); h.saved = JSON.stringify(saved);
     const before = [h.sent.length, h.started.length, h.gh.calls.length];
     h.boot();
     await assert.rejects(h.tick(), /the saved state cannot be used: .* is not what this plugin writes/, what);
-    await assert.rejects(h.tick(), /the saved state cannot be used/, `${what}: also on the next pass`);
+    await h.tick(); // said once, and still stopped
     assert.deepEqual([h.sent.length, h.started.length, h.gh.calls.length], before, `${what}: nothing is sent, started or asked`);
   }
   const fine = await good(); fine.boot(); await fine.tick();
@@ -960,7 +960,7 @@ test("a repository with capital letters in its name loads again after a restart"
   assert.equal(h.started.length, 2);
   // The task has the link as GitHub writes it, as the whole link of its line.
   for (const run of h.started) assert.match(run.message, /^(?:Your review is requested on|Checks failed on) https:\/\/github\.com\/Acme\/Web-App\/pull\/\d (?:\(|at )/m);
-  assert.deepEqual(Object.values(JSON.parse(h.saved).items).map((i) => i.repo), ["acme/web-app", "acme/web-app"]);
+  assert.deepEqual(Object.values(JSON.parse(h.saved).items).map((i) => i.data.repo), ["acme/web-app", "acme/web-app"]);
   h.boot();
   await h.tick(); await h.tick();
   assert.equal(h.failures.at(-1), "ok", "its own state is not refused");
@@ -1040,8 +1040,8 @@ test("a stop while a pull request comment is being prepared is no failed try", a
   h.gh.reviews = []; h.end(); await h.tick();
   assert.equal(h.gh.comments.length, 0);
   assert.ok(!h.logs.some((l) => l.includes("could not comment")), "nothing is logged as a failure");
-  const waiting = Object.values(JSON.parse(h.saved).notices).find((n) => n.comment);
-  assert.deepEqual([waiting.commented, waiting.tries, waiting.nextTry], [false, 0, 0], "and the comment is not made to wait");
+  const waiting = Object.values(JSON.parse(h.saved).notices).find((n) => n.note);
+  assert.deepEqual([waiting.noted, waiting.tries, waiting.nextTry], [false, 0, 0], "and the comment is not made to wait");
 
   h.stop = false; h.gh.fetch = real; h.boot();
   await h.tick(5000);
@@ -1059,8 +1059,8 @@ test("a stop while a notice goes to the channel leaves its pull request comment 
   assert.equal(h.paused().length, 1, "the message that was on its way is sent");
   assert.ok(!h.gh.calls.slice(before).some((c) => c.includes("/issues/1/comments")), "nothing is asked about the comment");
   assert.equal(h.gh.comments.length, 0);
-  const waiting = Object.values(JSON.parse(h.saved).notices).find((n) => n.comment);
-  assert.deepEqual([waiting.sent, waiting.commented, waiting.tries, waiting.nextTry], [true, false, 0, 0]);
+  const waiting = Object.values(JSON.parse(h.saved).notices).find((n) => n.note);
+  assert.deepEqual([waiting.sent, waiting.noted, waiting.tries, waiting.nextTry], [true, false, 0, 0]);
 
   h.stop = false; h.onSend = undefined; h.boot();
   await h.tick(5000);

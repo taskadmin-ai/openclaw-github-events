@@ -1,50 +1,17 @@
-// Host settings: the limits an operator sets in the Gateway config.
+// Host settings: how far rules may go on GitHub. What every event plugin has is the shared core's part.
 
-/** @param {unknown} value @returns {string | undefined} */
-function text(value) {
-  // An unresolved SecretRef arrives as an object, an unresolved ${VAR} keeps its braces.
-  return typeof value === "string" && value.trim() !== "" && !value.includes("${") ? value.trim() : undefined;
-}
-
-/** Runs per rule and day. High on purpose: it is there to stop a runaway, not normal work. */
-const DAILY_DEFAULT = 100;
+import { commonSettings, settingsReader } from "openclaw-events-core";
 
 /** An owner, a repository, or every repository of an owner. */
 const ALLOWED_REPO = /^[a-z0-9][a-z0-9-]{0,38}(?:\/(?:\*|(?!\.{1,2}$)[a-z0-9._-]{1,100}))?$/;
 
-/**
- * Reads the host settings. A setting that is given but cannot be used is never replaced by
- * its default without a word: it goes into `problems`, and the plugin does not start with
- * any. OpenClaw checks the config against the manifest first, so this is the second line.
- *
- * @param {any} raw @param {Record<string, string | undefined>} env
- */
+/** @param {any} raw @param {Record<string, string | undefined>} env */
 export function resolveSettings(raw = {}, env = {}) {
-  /** @type {string[]} */ const problems = [];
-  /** @param {string} key @param {number} fallback @param {number} min */
-  const int = (key, fallback, min) => {
-    const value = raw[key];
-    if (value === undefined) return fallback;
-    if (typeof value === "number" && Number.isInteger(value) && value >= min) return value;
-    problems.push(`${key} must be a whole number of at least ${min}`);
-    return fallback;
-  };
-  /** @param {string} key @param {boolean} fallback */
-  const flag = (key, fallback) => {
-    const value = raw[key];
-    if (value === undefined) return fallback;
-    if (typeof value === "boolean") return value;
-    problems.push(`${key} must be true or false`);
-    return fallback;
-  };
-  /** Text that has to be usable when it is given: a variable or secret that did not resolve is not "left out". @param {string} key */
-  const given = (key) => {
-    if (raw[key] === undefined) return undefined;
-    const value = text(raw[key]);
-    if (value === undefined) problems.push(`${key} is set but has no usable value. A variable or secret that did not resolve?`);
-    return value;
-  };
-
+  const read = settingsReader(raw, env);
+  const { problems } = read;
+  // The environment is only used when the setting is left out, never in place of one that did not resolve.
+  const githubToken = read.givenOrEnv("githubToken", "GH_TOKEN", "GITHUB_TOKEN");
+  const common = commonSettings(read, raw);
   /** @type {string[]} */ let allowedRepos = [];
   if (raw.allowedRepos !== undefined) {
     const entries = Array.isArray(raw.allowedRepos) ? raw.allowedRepos : [raw.allowedRepos];
@@ -56,62 +23,26 @@ export function resolveSettings(raw = {}, env = {}) {
     }
   }
 
-  const daily = int("maxRunsPerRulePerDay", DAILY_DEFAULT, 1);
-  const githubToken = given("githubToken");
+  const limits = { maxReviewRounds: read.int("maxReviewRounds", 12, 1), maxFixAttempts: read.int("maxFixAttempts", 3, 1) };
   return {
-    problems,
-    rulesFile: given("rulesFile"),
-    allowedRepos,
-    includeInternalRepos: flag("includeInternalRepos", false),
-    requireCommittedRules: flag("requireCommittedRules", true),
-    // The environment is only used when the setting is left out, never in place of one that did not resolve.
-    githubToken: raw.githubToken === undefined ? text(env.GH_TOKEN) ?? text(env.GITHUB_TOKEN) : githubToken,
-    agentId: raw.agentId === undefined ? "main" : given("agentId") ?? "main",
-    model: typeof raw.model === "string" ? raw.model.trim() : "",
-    maxInFlight: int("maxInFlight", 1, 1),
-    maxRunsPerDay: daily,
-    maxReviewRounds: int("maxReviewRounds", 12, 1),
-    maxFixAttempts: int("maxFixAttempts", 3, 1),
-    maxAttempts: int("maxAttempts", 3, 1),
-    reviewPollSeconds: int("reviewPollSeconds", 30, 5),
-    pollSeconds: int("pollSeconds", 60, 15),
-    jobTimeoutSeconds: int("jobTimeoutSeconds", 3600, 60),
-    reactOnPickup: flag("reactOnPickup", true),
-    includeTeamRequests: flag("includeTeamRequests", false),
+    ...common, ...limits, allowedRepos, githubToken,
+    /** Workflows and branches have no limit of their own. @param {string} event */
+    maxRounds: (event) => (event === "review_requested" ? limits.maxReviewRounds : event === "pr_checks_failed" ? limits.maxFixAttempts : Infinity),
+    includeInternalRepos: read.flag("includeInternalRepos", false),
+    reviewPollSeconds: read.int("reviewPollSeconds", 30, 5),
+    reactOnPickup: read.flag("reactOnPickup", true),
+    includeTeamRequests: read.flag("includeTeamRequests", false),
   };
 }
 
+/** The settings, and what the plugin cannot do without. @param {any} raw @param {Record<string, string | undefined>} env */
+export function requireSettings(raw, env) {
+  const settings = resolveSettings(raw, env);
+  if (settings.problems.length === 0) {
+    if (!settings.githubToken) settings.problems.push("no GitHub token. Provide GH_TOKEN in the Gateway environment");
+    if (settings.allowedRepos.length === 0) settings.problems.push("allowedRepos is empty, so no rule can be used");
+  }
+  return settings;
+}
+
 /** @typedef {ReturnType<typeof resolveSettings>} Settings */
-
-/** @param {string} value */
-function parseModelRef(value) {
-  const slash = value.indexOf("/");
-  if (slash < 1 || slash === value.length - 1 || /\s/.test(value)) return undefined;
-  return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
-}
-
-/**
- * Resolve the `model` setting: a provider/model reference, or an alias from the Gateway
- * config (the agent's own model map wins over the defaults). A value that does not
- * resolve is an error, so a typo never moves work to another model unnoticed.
- *
- * @param {string} wanted @param {any} config @param {string} agentId
- * @returns {{ ref?: { provider: string, model: string }, error?: string }}
- */
-export function resolveModel(wanted, config, agentId) {
-  if (!wanted) return {};
-  if (wanted.includes("/")) {
-    const ref = parseModelRef(wanted);
-    return ref ? { ref } : { error: `"${wanted}" is not a provider/model reference` };
-  }
-  for (const map of [config?.agents?.entries?.[agentId]?.models, config?.agents?.defaults?.models]) {
-    for (const [key, entry] of Object.entries(map ?? {})) {
-      const alias = typeof entry?.alias === "string" ? entry.alias.trim() : "";
-      if (alias && alias.toLowerCase() === wanted.toLowerCase()) {
-        const ref = parseModelRef(key);
-        return ref ? { ref } : { error: `alias "${wanted}" points at "${key}", which is not a provider/model reference` };
-      }
-    }
-  }
-  return { error: `"${wanted}" is neither a provider/model reference nor a model alias in the Gateway config` };
-}

@@ -4,10 +4,13 @@ import { mkdtemp, readFile, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createRulesStore, parseRules } from "../src/rules.js";
+import { createRulesStore as createStore } from "openclaw-events-core";
+import { parseRules } from "../src/rules.js";
 import { reviewScopes } from "../src/sources.js";
 import { DEPS, DOCS, NIGHTLY, REVIEWS, file } from "./helpers.js";
 
+/** The shared store, with this plugin's rules. */
+const createRulesStore = ({ allowedRepos, ...more }) => createStore({ id: "github-events", parse: (source) => parseRules(source, allowedRepos), ...more });
 const one = (body, allowed = ["acme"]) => parseRules(file(`\n  - name: r\n${body.trim().split("\n").map((l) => `    ${l.trim()}`).join("\n")}`), allowed);
 const review = (extra = "", repos = "[acme/web]") => `event: review_requested\nrepos: ${repos}\ninstructions: x\n${extra}`;
 const refused = (body, pattern, allowed) => {

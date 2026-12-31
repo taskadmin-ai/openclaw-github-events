@@ -1,27 +1,25 @@
+import { RateLimited, SourceError } from "openclaw-events-core";
+
 // A small GitHub client: conditional requests, rate limit handling, and nothing else.
 
 const API = "https://api.github.com";
 
-/** Thrown while GitHub has asked for a pause. Nothing is sent until `until`. */
-export class RateLimited extends Error {
-  /** @param {number} until */
-  constructor(until) {
-    super(`GitHub rate limit, waiting until ${new Date(until).toISOString()}`);
-    this.name = "RateLimited";
-    this.until = until;
-  }
-}
+export { RateLimited };
 
 /**
  * Thrown for any other unusable answer. `status` is 0 when no answer arrived. `needs` is the
  * permission GitHub names when it refuses a call, for example "actions: read".
  */
-export class GitHubError extends Error {
+export class GitHubError extends SourceError {
   /** @param {string} message @param {number} status @param {string} [needs] */
   constructor(message, status, needs) {
-    super(needs ? `${message}, the token has no permission for ${needs}` : message);
+    super(needs ? `${message}, the token has no permission for ${needs}` : message, {
+      status,
+      reason: needs ? `the token has no permission for ${needs}`
+        : status >= 300 && status < 400 ? "a repository was renamed or moved, so its rule needs the new name"
+        : status === 422 ? "GitHub cannot search an owner or repository that a rule names: it does not exist, or the token cannot see it" : undefined,
+    });
     this.name = "GitHubError";
-    this.status = status;
     this.needs = needs;
   }
 }
@@ -78,7 +76,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now, signal:
   async function request(method, path, { body, conditional = false } = {}) {
     const resource = resourceFor(path);
     const until = blockedUntil.get(resource) ?? 0;
-    if (until > now()) throw new RateLimited(until);
+    if (until > now()) throw new RateLimited("GitHub", until);
     const known = conditional ? cache.get(path) : undefined;
     let res;
     try {
@@ -99,7 +97,7 @@ export function createGitHub({ token, fetchImpl = fetch, now = Date.now, signal:
     } catch (err) {
       throw new GitHubError(`GitHub did not answer (${err instanceof Error ? err.name : "error"})`, 0);
     }
-    if (noteLimits(resource, res)) throw new RateLimited(blockedUntil.get(resource) ?? now() + 60_000);
+    if (noteLimits(resource, res)) throw new RateLimited("GitHub", blockedUntil.get(resource) ?? now() + 60_000);
     if (res.status === 304 && known) return known.body;
     // Never followed. The engine says that the rule needs the new name.
     if (res.status >= 300 && res.status < 400) throw new GitHubError(`GitHub answered with a redirect (HTTP ${res.status})`, res.status);
