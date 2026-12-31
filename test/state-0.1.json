@@ -1,0 +1,1014 @@
+{
+ "a review that is running": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {},
+  "clock": 1894708861000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708861000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708861000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708861000,
+     "runId": "run1",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "reactionId": 7
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 1
+    }
+   }
+  }
+ },
+ "a finished review, asked again": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {},
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 0,
+     "startedAt": 1894708861000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "outcome": "ok",
+     "endedAt": 1894708922000,
+     "handled": "requested"
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 1
+    }
+   }
+  }
+ },
+ "a review that failed twice": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {},
+  "clock": 1894709166000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894709166000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "links": [
+      "https://github.com/acme/web/pull/1"
+     ],
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708861000,
+     "round": 1,
+     "attempt": 3,
+     "startedAt": 1894709166000,
+     "runId": "run3",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "reactionId": 7,
+     "seenAt": 1894708922000
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 3
+    }
+   }
+  }
+ },
+ "a stuck review": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {
+   "maxAttempts": 1
+  },
+  "clock": 1894709105000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894709105000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "stuck",
+     "doneAt": 1894708861000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708861000,
+     "runId": "run1",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "seenAt": 1894708922000,
+     "outcome": "ok",
+     "endedAt": 1894708922000
+    }
+   },
+   "waiting": {},
+   "notices": {
+    "failed:review_requested:acme/web#1:round-1": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[code-reviews]** Failed on [acme/web#1](<https://github.com/acme/web/pull/1>)\nMy review did not get done in 1 attempt.\nTo continue, ask me here to take another look.",
+     "log": "code-reviews: acme/web#1: My review did not get done in 1 attempt.",
+     "comment": {
+      "repo": "acme/web",
+      "number": 1,
+      "marker": "<!-- openclaw-github-events failed:review_requested:acme/web#1:round-1 -->",
+      "body": "<!-- openclaw-github-events failed:review_requested:acme/web#1:round-1 -->\n**Automatic reviews have stopped on this pull request.** My review did not get done in 1 attempt.\n\nTo continue, ask me in chat or ask a person to take over."
+     },
+     "at": 1894708983000,
+     "seenAt": 1894708983000,
+     "tries": 1,
+     "nextTry": 1894709103000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 1
+    }
+   }
+  }
+ },
+ "a review at its limit": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {
+   "maxReviewRounds": 1
+  },
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 0,
+     "startedAt": 1894708861000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "outcome": "ok",
+     "endedAt": 1894708922000,
+     "handled": "requested"
+    }
+   },
+   "waiting": {},
+   "notices": {
+    "rounds:review_requested:acme/web#1:1": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[code-reviews]** Paused on [acme/web#1](<https://github.com/acme/web/pull/1>)\nI've reached the limit of 1 review round, so new commits and review requests won't be reviewed.\nTo continue, ask me here to take another look.",
+     "log": "code-reviews: acme/web#1: I've reached the limit of 1 review round, so new commits and review requests won't be reviewed.",
+     "comment": {
+      "repo": "acme/web",
+      "number": 1,
+      "marker": "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->",
+      "body": "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->\n**Automatic reviews have stopped on this pull request.** I've reached the limit of 1 review round, so new commits and review requests won't be reviewed.\n\nTo continue, ask me in chat or ask a person to take over."
+     },
+     "at": 1894708922000,
+     "seenAt": 1894708922000,
+     "tries": 1,
+     "nextTry": 1894709042000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 1
+    }
+   }
+  }
+ },
+ "a limit whose comment is not delivered yet": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n",
+  "config": {
+   "maxReviewRounds": 1
+  },
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {},
+   "items": {
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 0,
+     "startedAt": 1894708861000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "outcome": "ok",
+     "endedAt": 1894708922000,
+     "handled": "requested"
+    }
+   },
+   "waiting": {},
+   "notices": {
+    "rounds:review_requested:acme/web#1:1": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[code-reviews]** Paused on [acme/web#1](<https://github.com/acme/web/pull/1>)\nI've reached the limit of 1 review round, so new commits and review requests won't be reviewed.\nTo continue, ask me here to take another look.",
+     "log": "code-reviews: acme/web#1: I've reached the limit of 1 review round, so new commits and review requests won't be reviewed.",
+     "comment": {
+      "repo": "acme/web",
+      "number": 1,
+      "marker": "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->",
+      "body": "<!-- openclaw-github-events rounds:review_requested:acme/web#1:1 -->\n**Automatic reviews have stopped on this pull request.** I've reached the limit of 1 review round, so new commits and review requests won't be reviewed.\n\nTo continue, ask me in chat or ask a person to take over."
+     },
+     "at": 1894708922000,
+     "seenAt": 1894708922000,
+     "tries": 1,
+     "nextTry": 1894709042000,
+     "sent": true,
+     "commented": false
+    }
+   },
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "code-reviews": 1
+    }
+   }
+  }
+ },
+ "a nightly on the same day": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: nightly\n    event: workflow_failed\n    repos: [acme/web]\n    workflows: [nightly.yml]\n    branches: [main]\n    instructions: Find the cause.\n",
+  "config": {},
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {
+    "workflow_failed:nightly:acme/web:nightly.yml:main": {
+     "since": 1894708861000,
+     "handled": []
+    }
+   },
+   "items": {},
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "a nightly on the next day": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: nightly\n    event: workflow_failed\n    repos: [acme/web]\n    workflows: [nightly.yml]\n    branches: [main]\n    instructions: Find the cause.\n",
+  "config": {},
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {
+    "workflow_failed:nightly:acme/web:nightly.yml:main": {
+     "since": 1894708861000,
+     "handled": []
+    }
+   },
+   "items": {},
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "a branch that moved": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n",
+  "config": {},
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   },
+   "items": {
+    "branch_updated:docs:acme/web:main": {
+     "key": "branch_updated:docs:acme/web:main",
+     "event": "branch_updated",
+     "rule": "docs",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web main",
+     "url": "https://github.com/acme/web/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "branch": "main",
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894708983000,
+     "round": 1,
+     "attempt": 0,
+     "startedAt": 1894708922000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "outcome": "ok",
+     "endedAt": 1894708983000,
+     "handled": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "docs": 1
+    }
+   }
+  }
+ },
+ "a branch run that is going on": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n",
+  "config": {},
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "items": {
+    "branch_updated:docs:acme/web:main": {
+     "key": "branch_updated:docs:acme/web:main",
+     "event": "branch_updated",
+     "rule": "docs",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web main",
+     "url": "https://github.com/acme/web/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "branch": "main",
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708922000,
+     "runId": "run1",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1"
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "docs": 1
+    }
+   }
+  }
+ },
+ "failing pull requests from before the rule": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: deps\n    event: pr_checks_failed\n    repos: [acme/web]\n    authors: [\"dependabot[bot]\"]\n    instructions: Fix it.\n",
+  "config": {},
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {
+    "pr_checks_failed:deps:acme/web:dependabot[bot]": {
+     "since": 1894708861000,
+     "handled": [],
+     "baseline": {
+      "pr_checks_failed:deps:acme/web#1": "1111111111111111111111111111111111111111"
+     }
+    }
+   },
+   "items": {},
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "a pull request with two of three fixes": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: deps\n    event: pr_checks_failed\n    repos: [acme/web]\n    authors: [\"dependabot[bot]\"]\n    instructions: Fix it.\n",
+  "config": {},
+  "clock": 1894709105000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894709105000,
+   "watches": {
+    "pr_checks_failed:deps:acme/web:dependabot[bot]": {
+     "since": 1894708861000,
+     "handled": [],
+     "baseline": {}
+    }
+   },
+   "items": {
+    "pr_checks_failed:deps:acme/web#1": {
+     "key": "pr_checks_failed:deps:acme/web#1",
+     "event": "pr_checks_failed",
+     "rule": "deps",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "2222222222222222222222222222222222222222",
+     "links": [
+      "other"
+     ],
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "2222222222222222222222222222222222222222",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894709105000,
+     "round": 2,
+     "attempt": 0,
+     "startedAt": 1894709044000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "seenAt": 1894708983000,
+     "handled": "2222222222222222222222222222222222222222",
+     "outcome": "ok",
+     "endedAt": 1894709105000
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "deps": 2
+    }
+   }
+  }
+ },
+ "a rule for a repository that is not there": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/web, acme/gone]\n    instructions: Review it.\n",
+  "config": {},
+  "clock": 1894708983000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708983000,
+   "watches": {},
+   "items": {},
+   "waiting": {},
+   "notices": {
+    "missing:review_requested:code-reviews:acme/gone": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[code-reviews]** Nothing to watch\n`acme/gone` does not exist, is not private, or I can't see it, so no review request from it will reach me. Check the rule.",
+     "at": 1894708861000,
+     "seenAt": 1894708983000,
+     "tries": 1,
+     "nextTry": 1894708981000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "a missing workflow": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: nightly\n    event: workflow_failed\n    repos: [acme/web]\n    workflows: [nightly.yml]\n    branches: [main]\n    instructions: Find the cause.\n",
+  "config": {},
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {},
+   "items": {},
+   "waiting": {},
+   "notices": {
+    "missing:workflow_failed:nightly:acme/web:nightly.yml:main": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[nightly]** Nothing to watch\n`nightly.yml` does not exist in `acme/web`, or I can't see that repository. Check the rule.",
+     "at": 1894708861000,
+     "seenAt": 1894708922000,
+     "tries": 1,
+     "nextTry": 1894708981000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "an outage that was announced": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n",
+  "config": {},
+  "clock": 1894709654000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708861000,
+   "watches": {
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "items": {},
+   "waiting": {},
+   "notices": {
+    "github:slack:channel:C1:HTTP 502": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ GitHub problem\nI can't get what I need from GitHub (HTTP 502). I'll keep trying.\nAffected rule: docs",
+     "at": 1894709532000,
+     "seenAt": 1894709654000,
+     "tries": 1,
+     "nextTry": 1894709652000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "the daily limit": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n",
+  "config": {
+   "maxRunsPerRulePerDay": 1
+  },
+  "clock": 1894709105000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894709105000,
+   "watches": {
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   },
+   "items": {
+    "branch_updated:docs:acme/web:main": {
+     "key": "branch_updated:docs:acme/web:main",
+     "event": "branch_updated",
+     "rule": "docs",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web main",
+     "url": "https://github.com/acme/web/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "branch": "main",
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "threadDay": "2030-01-15",
+     "status": "done",
+     "doneAt": 1894708983000,
+     "round": 1,
+     "attempt": 0,
+     "startedAt": 1894708922000,
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1",
+     "outcome": "ok",
+     "endedAt": 1894708983000,
+     "handled": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   },
+   "waiting": {},
+   "notices": {
+    "daily:docs": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[docs]** Paused\nThis rule has started 1 run today, which is its daily limit.\nIt continues after 00:00 UTC. Work that is waiting stays in line.",
+     "at": 1894709044000,
+     "seenAt": 1894709105000,
+     "tries": 1,
+     "nextTry": 1894709164000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "docs": 1
+    }
+   }
+  }
+ },
+ "a refused rule": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n  - name: code-reviews\n    event: review_requested\n    repo: [acme/*]\n    instructions: Review it.\n",
+  "config": {},
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "items": {},
+   "waiting": {},
+   "notices": {
+    "rule:code-reviews:`repo` is not a setting for `review_requested`": {
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "text": "⏸️ **[code-reviews]** Rule refused\n`repo` is not a setting for `review_requested`.\nThe other rules keep running.",
+     "at": 1894708861000,
+     "seenAt": 1894708922000,
+     "tries": 1,
+     "nextTry": 1894708981000,
+     "sent": true,
+     "commented": true
+    }
+   },
+   "days": {
+    "date": "",
+    "runs": {}
+   }
+  }
+ },
+ "everything at once": {
+  "rules": "version: 1\nreport_to: slack:channel:C1\nrules:\n  - name: code-reviews\n    event: review_requested\n    repos: [acme/*]\n    instructions: Review it.\n  - name: nightly\n    event: workflow_failed\n    repos: [acme/web]\n    workflows: [nightly.yml]\n    branches: [main]\n    instructions: Find the cause.\n  - name: deps\n    event: pr_checks_failed\n    repos: [acme/web]\n    authors: [\"dependabot[bot]\"]\n    instructions: Fix it.\n  - name: docs\n    event: branch_updated\n    repos: [acme/web]\n    branches: [main]\n    instructions: Update docs.\n",
+  "config": {
+   "maxInFlight": 4
+  },
+  "clock": 1894708922000,
+  "state": {
+   "version": 1,
+   "lastPollAt": 1894708922000,
+   "watches": {
+    "workflow_failed:nightly:acme/web:nightly.yml:main": {
+     "since": 1894708861000,
+     "handled": []
+    },
+    "pr_checks_failed:deps:acme/web:dependabot[bot]": {
+     "since": 1894708861000,
+     "handled": [],
+     "baseline": {}
+    },
+    "branch_updated:docs:acme/web:main": {
+     "since": 1894708861000,
+     "handled": [],
+     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   },
+   "items": {
+    "branch_updated:docs:acme/web:main": {
+     "key": "branch_updated:docs:acme/web:main",
+     "event": "branch_updated",
+     "rule": "docs",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web main",
+     "url": "https://github.com/acme/web/compare/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "branch": "main",
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m1"
+     },
+     "openedFor": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708922000,
+     "runId": "run1",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m1"
+    },
+    "review_requested:acme/web#1": {
+     "key": "review_requested:acme/web#1",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#1",
+     "url": "https://github.com/acme/web/pull/1",
+     "revision": "requested",
+     "number": 1,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m2"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708922000,
+     "runId": "run2",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m2",
+     "reactionId": 7
+    },
+    "review_requested:acme/web#2": {
+     "key": "review_requested:acme/web#2",
+     "event": "review_requested",
+     "rule": "code-reviews",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#2",
+     "url": "https://github.com/acme/web/pull/2",
+     "revision": "requested",
+     "number": 2,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m3"
+     },
+     "openedFor": "round-1",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708922000,
+     "runId": "run3",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m3",
+     "reactionId": 7
+    },
+    "pr_checks_failed:deps:acme/web#3": {
+     "key": "pr_checks_failed:deps:acme/web#3",
+     "event": "pr_checks_failed",
+     "rule": "deps",
+     "reportTo": {
+      "channel": "slack",
+      "id": "C1",
+      "raw": "slack:channel:C1"
+     },
+     "repo": "acme/web",
+     "label": "acme/web#3",
+     "url": "https://github.com/acme/web/pull/3",
+     "revision": "1111111111111111111111111111111111111111",
+     "links": [
+      "other"
+     ],
+     "number": 3,
+     "thread": {
+      "raw": "slack:channel:C1",
+      "channel": "slack",
+      "target": "channel:C1",
+      "messageId": "m4"
+     },
+     "openedFor": "1111111111111111111111111111111111111111",
+     "threadDay": "2030-01-15",
+     "status": "active",
+     "doneAt": 1894708922000,
+     "round": 1,
+     "attempt": 1,
+     "startedAt": 1894708922000,
+     "runId": "run4",
+     "sessionKey": "agent:main:slack:channel:c1:thread:m4",
+     "reactionId": 7
+    }
+   },
+   "waiting": {},
+   "notices": {},
+   "days": {
+    "date": "2030-01-15",
+    "runs": {
+     "docs": 1,
+     "code-reviews": 2,
+     "deps": 1
+    }
+   }
+  }
+ }
+}

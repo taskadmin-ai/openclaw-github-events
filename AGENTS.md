@@ -22,15 +22,16 @@ Report a security problem the way `SECURITY.md` says.
 | File | Holds |
 |---|---|
 | `index.js` | Wiring to OpenClaw. No decisions |
-| `src/engine.js` | What starts, when it is finished, what is announced. All I/O is passed in |
+| `src/adapter.js` | What GitHub adds to the shared engine: what counts as work, when it is settled, the reaction and the comment on a pull request, and saved state from 0.1 |
 | `src/sources.js` | What is read from GitHub for each event |
 | `src/github.js` | Requests, conditional requests, rate limits |
-| `src/rules.js` | Parsing and checking the rules file |
-| `src/messages.js` | Every text the plugin writes, and the task given to the agent |
-| `src/runtime.js` | Sending, sessions, run status, the state file, the loop |
+| `src/rules.js` | The settings of a rule, and what they may hold |
+| `src/messages.js` | The opening lines, and what the agent's task says about GitHub |
 | `src/settings.js` | Host settings and defaults |
 
-Plain JavaScript with JSDoc types and no build step, so people can read what runs. One runtime dependency, `yaml`. Do not add another without a strong reason.
+Everything that is not about GitHub is in [openclaw-events-core](https://github.com/taskadmin-ai/openclaw-events-core): the rules file, threads, limits, retries, notices, run status and the state file. A function that is named below and is not in `src/` is there. A change to it goes there first, is released, and is then taken up here by its new version.
+
+Plain JavaScript with JSDoc types and no build step, so people can read what runs. One runtime dependency, the core. Do not add another without a strong reason.
 
 ## Rules that must not break
 
@@ -87,7 +88,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - A new or changed rule setting also needs `schema/github-events.schema.json`, `README.md` and `examples/github.yml`. A new host setting needs `openclaw.plugin.json` and `README.md`. A new GitHub call may need the permissions table in `README.md`.
 - Add settings when someone needs them, not before.
 - Write docs and messages in short, plain sentences.
-- A message that carries a number takes its word from `count()` or `plural()` in `src/messages.js`, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
+- A message that carries a number takes its word from `count()` or `plural()` in the core, so it reads right for one and for many. Check the whole sentence with 1, not only the noun.
 
 ## Releasing
 
@@ -110,6 +111,8 @@ Run them on the Node version in `.nvmrc`. CI and the release workflow read that 
 
 `npm run typecheck` needs the OpenClaw SDK types in `.openclaw-sdk/`. `.github/workflows/ci.yml` shows how to get them. CI runs all of this against the oldest supported OpenClaw version and the latest one. It also runs the tests and the example check on Node 24.16.0, the exact lower bound of `engines` and the oldest Node that OpenClaw 2026.12.18 runs on. When you change `engines`, change that job with it.
 
-The type check runs with `strict` on. Every parameter has a type comment, and the saved state has types of its own in `src/engine.js` (`State`, `Item`, `Notice`, `Watch`), so a misspelled field or a value that may be missing is reported. `noUncheckedIndexedAccess` is on as well: whatever is looked up by key, such as a saved item, counts as possibly missing until the code has checked. Keep it that way: type what you add, and prefer a real type over `any`. `any` is left only where something from outside is read field by field: GitHub's answers, the parsed rules file, the host config in `src/settings.js`, and the objects of the OpenClaw runtime in `src/runtime.js`.
+The type check runs with `strict` on. Every parameter has a type comment, and the saved state has types of its own in the core (`State`, `Item`, `Notice`, `Watch`), so a misspelled field or a value that may be missing is reported. `noUncheckedIndexedAccess` is on as well: whatever is looked up by key, such as a saved item, counts as possibly missing until the code has checked. Keep it that way: type what you add, and prefer a real type over `any`. `any` is left only where something from outside is read field by field: GitHub's answers, the parsed rules file, saved state of an earlier version, and the host config in `src/settings.js`.
 
-The tests use a simulated GitHub in `test/helpers.js`. For a real try, use a private repository of your own and a rule on a temporary branch, then remove both.
+The types of the core are read from its JavaScript, which is what `maxNodeModuleJsDepth` in `tsconfig.json` is for. That setting also reads other packages it can find, so a `node_modules` in a folder above the checkout adds errors that have nothing to do with this code. Check from a checkout that has none above it.
+
+The tests use a simulated GitHub in `test/helpers.js`. `test/state-0.1.json` holds state files that 0.1.5 wrote, with made-up repositories. Do not write them anew with a later version. For a real try, use a private repository of your own and a rule on a temporary branch, then remove both.

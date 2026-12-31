@@ -1,7 +1,7 @@
-import { createEngine } from "../src/engine.js";
+import { createEngine, threadSessionKey } from "openclaw-events-core";
+import { createGitHubAdapter } from "../src/adapter.js";
 import { createGitHub, createPrivateCheck } from "../src/github.js";
 import { parseRules } from "../src/rules.js";
-import { threadSessionKey } from "../src/runtime.js";
 import { resolveSettings } from "../src/settings.js";
 
 export const SHA = (c) => c.repeat(40);
@@ -140,6 +140,7 @@ export function harness(source, config = {}, deps = {}) {
   };
   const settings = resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", ...config }, { GH_TOKEN: "t" });
   let lastSource;
+  const logger = { info: (m) => h.logs.push(m), warn: (m) => h.logs.push(m), error: (m) => h.logs.push(m) };
   h.settings = settings; // a test may change the host's limits and then call h.boot(), as a restart does
   h.boot = () => {
     const now = () => h.clock;
@@ -148,7 +149,8 @@ export function harness(source, config = {}, deps = {}) {
     lastSource = undefined;
     h.engine = createEngine({
       settleMs: 60_000, ...engineDeps, // one tick is 61 seconds, so a finished run settles within one
-      settings, github, now, hostStartedAt: h.hostStartedAt, isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos, now }),
+      id: "github-events", settings, now, hostStartedAt: h.hostStartedAt,
+      adapter: createGitHubAdapter({ github, settings, now, logger, isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos, now }) }),
       rulesStore: { async refresh() {
         const changed = lastSource !== h.source;
         lastSource = h.source;
@@ -176,7 +178,7 @@ export function harness(source, config = {}, deps = {}) {
         return h.sessions[runId] === "stop";
       },
       health: { failure: (e) => h.failures.push(e.message), ok: () => h.failures.push("ok") },
-      logger: { info: (m) => h.logs.push(m), warn: (m) => h.logs.push(m), error: (m) => h.logs.push(m) },
+      logger,
     });
   };
   h.boot();

@@ -5,11 +5,11 @@ import { chmod, mkdtemp, readFile, symlink, unlink, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { code, count, errorText, followUpMessage, label, marked, openingMessage, plain, plural } from "../src/messages.js";
+import { code, count, createCommittedCheck, createEndCheck, createPoller, createRunCheck, createSender, createStateStore, errorText, label, marked, plain, plural, resolveModel, threadSessionKey } from "openclaw-events-core";
+import { followUpMessage, openingMessage } from "../src/messages.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createGitHub } from "../src/github.js";
-import { createCommittedCheck, createEndCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
-import { resolveModel, resolveSettings } from "../src/settings.js";
+import { resolveSettings } from "../src/settings.js";
 
 // A shell may already set what protects a Git lookup. The tests start from an environment without it.
 const { GIT_NO_LAZY_FETCH: _lazy, GIT_ALLOW_PROTOCOL: _protocols, ...plainEnv } = process.env;
@@ -344,7 +344,7 @@ test("a setting that is given but cannot be used is a problem, never a silent de
 test("settings: safe defaults, and a model that does not resolve is an error", () => {
   const s = resolveSettings({}, { GH_TOKEN: "env" });
   assert.deepEqual([s.maxInFlight, s.pollSeconds, s.reviewPollSeconds, s.githubToken, s.requireCommittedRules, s.includeInternalRepos, s.reactOnPickup, s.agentId], [1, 60, 30, "env", true, false, true, "main"]);
-  assert.equal(s.maxRunsPerDay, 100);
+  assert.equal(s.maxRunsPerRulePerDay, 100);
   assert.equal(resolveSettings({ githubToken: "from-config" }, { GH_TOKEN: "env" }).githubToken, "from-config");
   const config = { agents: { defaults: { models: { "p/m": { alias: "Fast" } } } } };
   assert.deepEqual(resolveModel("fast", config, "main").ref, { provider: "p", model: "m" });

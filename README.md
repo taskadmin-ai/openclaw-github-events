@@ -62,7 +62,7 @@ rules:
 | `icon` | optional | One emoji or a shortcode in quotes, `":rocket:"`. Each event has a default. ⏸️ is reserved. |
 | `report_to` | optional | Another channel for this rule. `slack:channel:<id>` or `discord:channel:<id>`. |
 
-A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed. A refused rule is announced in the channel at the top of the file. The file itself can be up to 512 KiB.
+A list can hold several repositories. When they need different workflows, branches or instructions, write one rule for each. Every setting is checked, and an unknown one is refused, so a typo cannot go unnoticed. A refused rule is announced in the channel at the top of the file. It keeps its place: work that waits for it goes on when the rule is repaired. The file itself can be up to 512 KiB.
 
 Check a file before merging it. The names after the file are the owners or repositories the host allows:
 
@@ -70,13 +70,13 @@ Check a file before merging it. The names after the file are the owners or repos
 
 Without a clone of this repository, for example in the CI of the repository that holds the rules, run the checker from a version tag:
 
-    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.5 path/to/github.yml acme
+    npx --yes github:taskadmin-ai/openclaw-github-events#v0.2.0 path/to/github.yml acme
 
 The checker needs Node 24.16 or later, like the plugin.
 
 There is also a [JSON schema](schema/github-events.schema.json). Editors that use the YAML language server load it from a first line like this:
 
-    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.5/schema/github-events.schema.json
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.2.0/schema/github-events.schema.json
 
 The schema catches most mistakes while you type. The checker is the same code the plugin runs, so it has the last word.
 
@@ -137,13 +137,13 @@ More in [SECURITY.md](SECURITY.md).
 
 Needs OpenClaw 2026.12.18 or later, a GitHub token for the agent's own account in the Gateway environment as `GH_TOKEN`, and a Slack or Discord channel the agent can post in.
 
-    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.1.5 --no-enable --accept-capabilities
+    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.2.0 --no-enable --accept-capabilities
 
 Always name a version. The plugin runs next to your agent's credentials, so an update should be a decision and not a surprise. All versions are on the [releases page](https://github.com/taskadmin-ai/openclaw-github-events/releases), with what changed in [`CHANGELOG.md`](CHANGELOG.md).
 
-A host that cannot reach GitHub can use the package attached to a release:
+The package attached to a release can be installed without Git. It still downloads its dependencies, from GitHub's releases and the npm registry:
 
-    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.1.5.tgz --no-enable --accept-capabilities
+    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.2.0.tgz --no-enable --accept-capabilities
 
 Then add the host config. If you use `plugins.allow`, add `github-events` to it. The change makes the Gateway reconnect its chat channels, so pick a quiet moment.
 
@@ -169,7 +169,7 @@ Read the changelog, then install the new version over the old one:
 
     openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.2.0 --force --no-enable --accept-capabilities
 
-Config, rules and saved state stay. To go back, install the earlier version the same way. `openclaw plugins update` does not move a plugin past the version you named.
+Config, rules and saved state stay. To go back, install the earlier version the same way. Going back from 0.2 to 0.1 needs one more step, because 0.2 keeps its state in another form. Stop the Gateway, install 0.1.5, copy `state.before-upgrade.json` over `state.json` in `<state dir>/github-events`, and start it. What was done since the upgrade is not in that file, so some of it can be done again. `openclaw plugins update` does not move a plugin past the version you named.
 
 ### Token permissions
 
@@ -202,7 +202,7 @@ When GitHub refuses a call because of a missing permission, the plugin names tha
 | `allowedRepos` | required | Owners (`acme`) or repositories (`acme/web`) that rules may use. |
 | `includeInternalRepos` | `false` | Also allow GitHub Enterprise internal repositories. Review requests then take a second search, because GitHub's search treats internal repositories as a visibility of their own. |
 | `requireCommittedRules` | `true` | Use the rules file only when it is committed. |
-| `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. When it is set and its variable or secret does not resolve, the plugin stops: it does not fall back to the environment's token. |
+| `githubToken` | environment | Leave it out. The plugin uses `GH_TOKEN`, then `GITHUB_TOKEN`. When a token is set and its variable or secret does not resolve, the plugin stops: it does not fall back to the next one. |
 | `agentId` | `main` | The agent that does the work. |
 | `model` | the agent's own | An alias or `provider/model`. Also needs `subagent: { allowModelOverride: true }` beside `config`. |
 | `reviewPollSeconds` | 30 | How often to look for review requests. Each look is one of GitHub's 30 searches a minute, or two with `includeInternalRepos`. |
@@ -229,6 +229,8 @@ A setting that is given but cannot be used is never replaced by its default with
 - State is kept in `<state dir>/github-events/state.json`. An item is forgotten 30 days after its last run or after GitHub last showed it, whichever is later. For monitoring, its `lastPollAt` is the last time every GitHub call worked, in milliseconds, updated about once a minute. A state file of another version, or one whose content this plugin could not have written, stops the plugin instead of being overwritten.
 
 ## Development
+
+The parts that are not about GitHub live in [openclaw-events-core](https://github.com/taskadmin-ai/openclaw-events-core).
 
 Use the Node version in `.nvmrc`, for example with `nvm use`. CI and releases read the same file.
 
