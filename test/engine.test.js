@@ -1116,7 +1116,7 @@ test("a pass with slow answers from GitHub is left within a moment when the plug
   assert.ok(h.saved, "and the state is saved");
 });
 
-test("a restart in the middle of a run does not start it again", async () => {
+test("a reload of the plugin in the middle of a run does not start it again", async () => {
   const h = harness(file(REVIEWS, DOCS));
   h.gh.reviews = [{ n: 1 }];
   await h.tick(); h.boot(); await h.tick(); await h.tick();
@@ -1124,6 +1124,55 @@ test("a restart in the middle of a run does not start it again", async () => {
   h.runs.run1 = "unknown";
   await h.tick(3600_000); await h.tick(); await h.tick();
   assert.equal(h.started.length, 2, "a run nobody knows any more is retried after the job timeout");
+});
+
+test("a run that a restart of the Gateway cut off is tried again at once, and does not hold its slot", async () => {
+  // OpenClaw does not take up a run that a plugin started, and answers "running" for it.
+  const h = harness(file(DOCS, NIGHTLY));
+  await h.tick();
+  h.gh.heads.main = SHA("b"); await h.tick();
+  assert.equal(h.started.length, 1);
+  h.restart();
+  await h.tick();
+  assert.equal(h.started.length, 2);
+  assert.match(h.started[1].message, /attempt 2\)/);
+  assert.match(h.started[1].message, /An earlier try did not finish this\. Look at what it has already done/);
+  assert.doesNotMatch(h.started[0].message, /earlier try/);
+  assert.deepEqual(h.paused(), []);
+  // The new try belongs to this process, so it is waited for as any run is.
+  for (let i = 0; i < 5; i += 1) await h.tick();
+  assert.equal(h.started.length, 2);
+  h.end(); await h.tick();
+  assert.equal(h.engine.state.items["branch_updated:docs:acme/web:main"].status, "done");
+});
+
+test("a review that was cut off by a restart is tried again only when its request is still open", async () => {
+  const open = harness(file(REVIEWS));
+  open.gh.reviews = [{ n: 1 }]; await open.tick();
+  open.restart();
+  await open.tick(); await open.tick();
+  assert.equal(open.started.length, 2);
+  assert.match(open.started[1].message, /round 1, attempt 2/);
+
+  // The review went in before the restart: nothing is left to do.
+  const reviewed = harness(file(REVIEWS));
+  reviewed.gh.reviews = [{ n: 1 }]; await reviewed.tick();
+  reviewed.gh.reviews = [];
+  reviewed.restart();
+  for (let i = 0; i < 3; i += 1) await reviewed.tick();
+  assert.equal(reviewed.started.length, 1);
+  assert.equal(reviewed.engine.state.items["review_requested:acme/web#1"].status, "done");
+  assert.deepEqual(reviewed.paused(), []);
+});
+
+test("a run without an ID from before a restart does not wait out its time", async () => {
+  const h = harness(file(DOCS));
+  await h.tick();
+  h.gh.heads.main = SHA("b");
+  h.startRunWithoutId = true; await h.tick();
+  h.restart();
+  await h.tick();
+  assert.equal(h.started.length, 2);
 });
 
 test("every message with a number reads right for one and for many", async () => {

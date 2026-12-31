@@ -52,6 +52,7 @@ Plain JavaScript with JSDoc types and no build step, so people can read what run
 - Saved work can outlive the reach of its rule. Check what the rule covers now before a retry, not only before a first start.
 - A rerun keeps its commit, and a workflow rerun keeps its run ID. Name a failure by the check that failed, or by the run and its attempt.
 - GitHub's search has `is:internal` next to `is:private`.
+- After a restart OpenClaw does not take up a run that a plugin started, and answers for it as for one that still works. Compare the start of the run with the start of the process (`hostStartedAt`). A reload of the plugin is no restart: the run goes on.
 - The Gateway gives a service five seconds to stop. A pass can take longer, so a pass has to give up when it is asked to: `stopping()` in the engine, and the loop's signal on every read. Writes finish. Check `stopping()` in every new loop over rules or repositories.
 - A listener that is added to an `AbortSignal` after it was aborted is never called. Check `signal.aborted` first.
 - A default is for a setting that was left out, not for one that could not be used. Replacing a bad value by the default hides the mistake: the operator named a narrow token and got the wide one.

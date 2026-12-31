@@ -135,7 +135,7 @@ export function fakeGitHub() {
 export function harness(source, config = {}, deps = {}) {
   const h = {
     clock: T0, source, gh: fakeGitHub(), sent: [], started: [], runs: {}, saved: undefined, sendDown: false, startDown: false,
-    failures: [], logs: [], unreadable: undefined,
+    failures: [], logs: [], unreadable: undefined, hostStartedAt: 0,
   };
   const settings = resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", ...config }, { GH_TOKEN: "t" });
   let lastSource;
@@ -147,7 +147,7 @@ export function harness(source, config = {}, deps = {}) {
     lastSource = undefined;
     h.engine = createEngine({
       settleMs: 60_000, ...engineDeps, // one tick is 61 seconds, so a finished run settles within one
-      settings, github, now, isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos, now }),
+      settings, github, now, hostStartedAt: h.hostStartedAt, isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos, now }),
       rulesStore: { async refresh() {
         const changed = lastSource !== h.source;
         lastSource = h.source;
@@ -175,6 +175,14 @@ export function harness(source, config = {}, deps = {}) {
     });
   };
   h.boot();
+  // The Gateway restarts: every run in it is gone. `h.runs` is left as it is, because OpenClaw
+  // goes on answering "running" for a run it no longer has. `h.boot()` alone is a reload of the
+  // plugin, where the process and its runs go on.
+  h.restart = () => {
+    h.clock += 1000; // it takes a moment
+    h.hostStartedAt = h.clock;
+    h.boot();
+  };
   h.tick = async (ms = 61_000) => { h.clock += ms; await h.engine.tick(); };
   h.end = (status = "ok") => { h.runs[`run${h.started.length}`] = status; };
   h.texts = () => h.sent.map((m) => m.text);

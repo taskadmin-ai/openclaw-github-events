@@ -110,7 +110,7 @@ When a rule changes, work in progress finishes, but nothing is retried in a repo
 |---|---|---|
 | Review rounds per pull request | 12 | `maxReviewRounds` |
 | Fix runs per pull request | 3 | `maxFixAttempts` |
-| Tries when a run crashes or ends without a result | 3 | `maxAttempts` |
+| Tries when a run crashes, is cut off by a restart of the Gateway or ends without a result | 3 | `maxAttempts` |
 | Runs per rule and UTC day | 100 | `maxRunsPerRulePerDay` |
 | Runs at once | 1 | `maxInFlight` |
 

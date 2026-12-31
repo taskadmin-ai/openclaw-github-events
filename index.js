@@ -60,6 +60,7 @@ export default definePluginEntry({
         });
         engine = createEngine({
           settings, github, logger: ctx.logger, stopping: () => loop.signal.aborted,
+          hostStartedAt: Math.floor(performance.timeOrigin), // the plugin runs in the Gateway's own process
           isPrivate: createPrivateCheck(github, { allowInternal: settings.includeInternalRepos }),
           rulesStore: createRulesStore({
             file: /** @type {string} */ (settings.rulesFile), allowedRepos: settings.allowedRepos,

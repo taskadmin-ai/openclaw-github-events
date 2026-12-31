@@ -149,10 +149,12 @@ export function emptyState() {
  *   now?: () => number,
  *   settleMs?: number,
  *   stopping?: () => boolean,
- * }} deps
+ *   hostStartedAt?: number,
+ * }} deps `hostStartedAt` is when the process started that carries the runs. A run from
+ *   before that is over
  */
 export function createEngine(deps) {
-  const { settings, github, logger, now = Date.now, settleMs = SETTLE_MS } = deps;
+  const { settings, github, logger, now = Date.now, settleMs = SETTLE_MS, hostStartedAt = 0 } = deps;
   /**
    * True once the plugin is asked to stop. The Gateway allows a few seconds for that, and a
    * pass can take longer. From then on a pass asks GitHub nothing more, decides nothing on
@@ -688,8 +690,13 @@ export function createEngine(deps) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      if (item.outcome === undefined && !item.runId && now() - (item.startedAt ?? now()) >= settings.jobTimeoutSeconds * 1000) {
-        // The host started it without naming it, so nobody can ask how it went. It ends by time.
+      // A restart of the host ends every run in it, and OpenClaw does not take up one that a
+      // plugin started. It goes on answering for such a run as for one that still works, so
+      // without this the run would hold its slot for three times the time a run may take.
+      const cutOff = (item.startedAt ?? 0) < hostStartedAt;
+      if (item.outcome === undefined && !item.runId && (cutOff || now() - (item.startedAt ?? now()) >= settings.jobTimeoutSeconds * 1000)) {
+        // The host started it without naming it, so nobody can ask how it went. It ends by time,
+        // or with the restart.
         item.outcome = "error";
         item.endedAt = now();
       }
@@ -699,6 +706,10 @@ export function createEngine(deps) {
         const timeout = settings.jobTimeoutSeconds * 1000;
         if (status === "running" && age >= timeout * STILL_RUNNING_FACTOR) status = "error";
         if (status === "unknown" && age >= timeout) status = "error";
+        if (status !== "ok" && cutOff) {
+          status = "error";
+          logger.info(`github-events: ${item.rule} ${item.label} was cut off by a restart`);
+        }
         if (status === "ok" || status === "error") {
           item.outcome = status;
           item.endedAt = now();

@@ -183,6 +183,9 @@ export function handoff(c, { round, attempt, thread, isNew, settings }) {
   } else {
     lines.push(`A watched branch moved (attempt ${attempt}). Changes: ${c.url}`);
   }
+  // A try that crashed, that a restart cut off, or that ended without a result may have left
+  // half of its work behind.
+  if (attempt > 1) lines.push("An earlier try did not finish this. Look at what it has already done, in the thread and on GitHub, and do not do that twice.");
   lines.push(`Instructions for this rule:\n${c.rule.instructions}`);
 
   const where = `channel "${thread.channel}", target "${thread.target}"`;
