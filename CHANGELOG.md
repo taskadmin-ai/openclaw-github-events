@@ -4,6 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breakin
 
 ## 0.1.4
 
+- A run that a restart of the Gateway cut off is tried again at once. OpenClaw does not take up such a run, and goes on answering for it as for one that still works. The plugin waited for it for three times `jobTimeoutSeconds`, three hours by default, and with one slot nothing else started in that time. A review that had already gone in before the restart counts as done and is not repeated. A reload of the plugin is no restart, and the run goes on.
+- A new try is told that an earlier one did not finish, and to look at what is already done before it does it again.
 - A name in a pull request title that looks like a domain, such as a Go module, is no longer a link on Slack. Slack makes those links itself, without `https://` in front.
 - A rule may start 100 runs a day by default, whatever its event. It used to be 25 for everything but reviews, which normal work could reach. The limit is there to stop a runaway. `maxRunsPerRulePerDay` still sets another number.
 - The examples name their rules in the singular. The name stands in brackets in front of every message, and each message is about one thing. Rules you already have keep working under any name.
