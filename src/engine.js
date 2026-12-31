@@ -71,6 +71,8 @@ const KEEP_MS = 30 * 24 * HOUR;
 const OUTAGE_NOTICE_MS = 10 * MINUTE;
 /** A run that still works after this many job timeouts is given up on. */
 const STILL_RUNNING_FACTOR = 3;
+/** The last look at the runs, when the plugin stops, takes no longer than this. The Gateway allows five seconds for the whole stop. */
+const LAST_LOOK_MS = 2000;
 const HANDLED_KEPT = 200;
 /**
  * GitHub's list of open review requests can lag behind a submitted review. A request that
@@ -1090,6 +1092,29 @@ export function createEngine(deps) {
       if (problems && problems !== lastHealth) deps.health.failure(new Error(`github-events: ${problems.slice(0, 500)}`));
       else if (!problems) deps.health.ok();
       lastHealth = problems;
+    },
+    /**
+     * For the moment the plugin stops, after its last pass. A restart of the Gateway waits for
+     * a run and follows within a moment of its end, sooner than the next pass comes. After the
+     * restart nobody can say any more that the run ended well, and it would be taken for one
+     * that was cut off and be started again. So what is known now is saved: only that it ended
+     * well. The first pass after the restart finishes it in the usual way.
+     */
+    async lastLook() {
+      if (state === undefined) return;
+      const until = now() + LAST_LOOK_MS;
+      let found = false;
+      for (const item of Object.values(state.items)) {
+        if (now() >= until) break;
+        if (item.status !== "active" || item.outcome !== undefined || !(item.runId && item.sessionKey)) continue;
+        const status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
+        if (status !== "ok") continue;
+        item.outcome = "ok";
+        item.endedAt = now();
+        found = true;
+        logger.info(`github-events: ${item.rule} ${item.label} had ended when the plugin stopped`);
+      }
+      if (found) await save();
     },
     /** For tests. */
     get state() { return state; },

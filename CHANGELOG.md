@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a breaking change raises the middle number and says here what to change.
 
+## 0.1.5
+
+- A run that ends well just before a restart of the Gateway is no longer started a second time. A restart waits for running work and follows within a moment of its end, before the plugin has looked again. Afterwards OpenClaw answers for such a run as for one that still works, so 0.1.4 took it for one that the restart had cut off. This was so for failed workflows, failing pull requests and updated branches. A review was not repeated, because its request was gone. The plugin now takes a last look at its runs when it stops, and saves which ones ended well. When the process is killed without a stop, this can still happen.
+
 ## 0.1.4
 
 - A run that a restart of the Gateway cut off is tried again at once. OpenClaw does not take up such a run, and goes on answering for it as for one that still works. The plugin waited for it for three times `jobTimeoutSeconds`, three hours by default, and with one slot nothing else started in that time. A review that had already gone in before the restart counts as done and is not repeated. A reload of the plugin is no restart, and the run goes on.

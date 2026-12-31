@@ -135,7 +135,7 @@ export function fakeGitHub() {
 export function harness(source, config = {}, deps = {}) {
   const h = {
     clock: T0, source, gh: fakeGitHub(), sent: [], started: [], runs: {}, saved: undefined, sendDown: false, startDown: false,
-    failures: [], logs: [], unreadable: undefined, hostStartedAt: 0,
+    failures: [], logs: [], unreadable: undefined, hostStartedAt: 0, checkMs: 0,
   };
   const settings = resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", ...config }, { GH_TOKEN: "t" });
   let lastSource;
@@ -169,7 +169,10 @@ export function harness(source, config = {}, deps = {}) {
         h.runs[runId] = "running";
         return { runId };
       },
-      checkRun: async ({ runId }) => h.runs[runId] ?? "unknown",
+      checkRun: async ({ runId }) => {
+        h.clock += h.checkMs; // asking takes this long
+        return h.runs[runId] ?? "unknown";
+      },
       health: { failure: (e) => h.failures.push(e.message), ok: () => h.failures.push("ok") },
       logger: { info: (m) => h.logs.push(m), warn: (m) => h.logs.push(m), error: (m) => h.logs.push(m) },
     });
@@ -178,6 +181,9 @@ export function harness(source, config = {}, deps = {}) {
   // The Gateway restarts: every run in it is gone. `h.runs` is left as it is, because OpenClaw
   // goes on answering "running" for a run it no longer has. `h.boot()` alone is a reload of the
   // plugin, where the process and its runs go on.
+  // The Gateway asks the plugin to stop, as it does before it restarts in an orderly way. The
+  // service then has the engine take a last look at its runs.
+  h.lastLook = async () => { await h.engine.lastLook(); };
   h.restart = () => {
     h.clock += 1000; // it takes a moment
     h.hostStartedAt = h.clock;

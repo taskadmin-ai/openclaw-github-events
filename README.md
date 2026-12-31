@@ -70,13 +70,13 @@ Check a file before merging it. The names after the file are the owners or repos
 
 Without a clone of this repository, for example in the CI of the repository that holds the rules, run the checker from a version tag:
 
-    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.4 path/to/github.yml acme
+    npx --yes github:taskadmin-ai/openclaw-github-events#v0.1.5 path/to/github.yml acme
 
 The checker needs Node 24.16 or later, like the plugin.
 
 There is also a [JSON schema](schema/github-events.schema.json). Editors that use the YAML language server load it from a first line like this:
 
-    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.4/schema/github-events.schema.json
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/taskadmin-ai/openclaw-github-events/v0.1.5/schema/github-events.schema.json
 
 The schema catches most mistakes while you type. The checker is the same code the plugin runs, so it has the last word.
 
@@ -137,13 +137,13 @@ More in [SECURITY.md](SECURITY.md).
 
 Needs OpenClaw 2026.12.18 or later, a GitHub token for the agent's own account in the Gateway environment as `GH_TOKEN`, and a Slack or Discord channel the agent can post in.
 
-    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.1.4 --no-enable --accept-capabilities
+    openclaw plugins install git:github.com/taskadmin-ai/openclaw-github-events@v0.1.5 --no-enable --accept-capabilities
 
 Always name a version. The plugin runs next to your agent's credentials, so an update should be a decision and not a surprise. All versions are on the [releases page](https://github.com/taskadmin-ai/openclaw-github-events/releases), with what changed in [`CHANGELOG.md`](CHANGELOG.md).
 
 A host that cannot reach GitHub can use the package attached to a release:
 
-    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.1.4.tgz --no-enable --accept-capabilities
+    openclaw plugins install npm-pack:/path/to/openclaw-github-events-0.1.5.tgz --no-enable --accept-capabilities
 
 Then add the host config. If you use `plugins.allow`, add `github-events` to it. The change makes the Gateway reconnect its chat channels, so pick a quiet moment.
 

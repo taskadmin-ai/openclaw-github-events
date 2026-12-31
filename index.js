@@ -20,6 +20,7 @@ export default definePluginEntry({
     if (api.registrationMode !== "full") return;
 
     /** @type {ReturnType<typeof createPoller> | undefined} */ let poller;
+    /** The engine's last look at its runs, for `stop()`. @type {(() => Promise<void>) | undefined} */ let lastLook;
 
     api.registerService({
       id: "github-events-poller", // unique over all plugins, not only in this one
@@ -43,7 +44,7 @@ export default definePluginEntry({
         }
 
         const dir = join(ctx.stateDir, PLUGIN_ID);
-        /** @type {{ tick(): Promise<void> } | undefined} */ let engine;
+        /** @type {{ tick(): Promise<void>, lastLook(): Promise<void> } | undefined} */ let engine;
         const loop = createPoller({
           everyMs: TICK_MS,
           pass: async () => { await engine?.tick(); },
@@ -85,6 +86,8 @@ export default definePluginEntry({
           },
         });
 
+        const running = engine;
+        lastLook = () => running.lastLook().catch((err) => ctx.logger.warn(`${PLUGIN_ID}: could not take a last look at the runs: ${errorText(err)}`));
         poller = loop;
         loop.start();
         ctx.logger.info(`${PLUGIN_ID}: running for agent "${settings.agentId}" with rules from ${settings.rulesFile}` +
@@ -93,8 +96,13 @@ export default definePluginEntry({
 
       async stop() {
         const stopped = poller;
+        const look = lastLook;
         poller = undefined;
+        lastLook = undefined;
         await stopped?.stop();
+        // After the last pass, so that the two never write at the same time. And from here, not
+        // from a pass: the Gateway still answers what a service asks while it is being stopped.
+        await look?.();
       },
     });
   },
