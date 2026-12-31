@@ -23,7 +23,7 @@
       "agentId": { "type": "string", "default": "main", "description": "The configured agent that does the work." },
       "model": { "type": "string", "description": "Optional model for the runs: a provider/model reference or an alias from the Gateway config. Needs subagent.allowModelOverride on this plugin's entry." },
       "maxInFlight": { "type": "integer", "minimum": 1, "default": 1, "description": "Runs at once, over all rules. Workflow and pull request failures never use more than one." },
-      "maxRunsPerRulePerDay": { "type": "integer", "minimum": 1, "default": 200, "description": "Runs per rule and UTC day. High on purpose: it is there to stop a runaway, not normal work." },
+      "maxRunsPerRulePerDay": { "type": "integer", "minimum": 1, "default": 100, "description": "Runs per rule and UTC day. High on purpose: it is there to stop a runaway, not normal work." },
       "maxReviewRounds": { "type": "integer", "minimum": 1, "default": 12, "description": "Review rounds per pull request before a person has to take over." },
       "maxFixAttempts": { "type": "integer", "minimum": 1, "default": 3, "description": "Runs per pull request for pr_checks_failed." },
       "maxAttempts": { "type": "integer", "minimum": 1, "default": 3, "description": "Tries for one piece of work when a run crashes or ends without a result." },

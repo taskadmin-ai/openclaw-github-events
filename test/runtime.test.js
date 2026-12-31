@@ -315,7 +315,7 @@ test("a setting that is given but cannot be used is a problem, never a silent de
 test("settings: safe defaults, and a model that does not resolve is an error", () => {
   const s = resolveSettings({}, { GH_TOKEN: "env" });
   assert.deepEqual([s.maxInFlight, s.pollSeconds, s.reviewPollSeconds, s.githubToken, s.requireCommittedRules, s.includeInternalRepos, s.reactOnPickup, s.agentId], [1, 60, 30, "env", true, false, true, "main"]);
-  assert.equal(s.maxRunsPerDay, 200);
+  assert.equal(s.maxRunsPerDay, 100);
   assert.equal(resolveSettings({ githubToken: "from-config" }, { GH_TOKEN: "env" }).githubToken, "from-config");
   const config = { agents: { defaults: { models: { "p/m": { alias: "Fast" } } } } };
   assert.deepEqual(resolveModel("fast", config, "main").ref, { provider: "p", model: "m" });

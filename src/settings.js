@@ -7,7 +7,7 @@ function text(value) {
 }
 
 /** Runs per rule and day. High on purpose: it is there to stop a runaway, not normal work. */
-const DAILY_DEFAULT = 200;
+const DAILY_DEFAULT = 100;
 
 /** An owner, a repository, or every repository of an owner. */
 const ALLOWED_REPO = /^[a-z0-9][a-z0-9-]{0,38}(?:\/(?:\*|(?!\.{1,2}$)[a-z0-9._-]{1,100}))?$/;
