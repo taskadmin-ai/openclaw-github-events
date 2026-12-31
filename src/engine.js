@@ -25,7 +25,8 @@ import {
  * One piece of work as it is saved: a review request, a failing pull request, a workflow on
  * a branch, or a branch. `round` counts the runs it has had, `attempt` the tries of the
  * current run. `handled` is the revision the last run was for, `skipped` a failure that was
- * looked at and found to be none.
+ * looked at and found to be none. `yielded` says that the run went on under another ID, to
+ * wait for its own subagents.
  *
  * @typedef {{
  *   key: string, event: EventName, rule: string, repo: string, label: string, url: string, revision: string,
@@ -33,7 +34,7 @@ import {
  *   doneAt?: number, seenAt?: number, startedAt?: number, endedAt?: number, outcome?: "ok" | "error",
  *   runId?: string, sessionKey?: string, number?: number, covers?: string[], links?: string[],
  *   workflow?: string, branch?: string, reportTo?: ReportTo, thread?: Thread, openedFor?: string, threadDay?: string,
- *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean, answered?: boolean,
+ *   handled?: string, skipped?: string, reactionId?: number, checkLimit?: boolean, answered?: boolean, yielded?: boolean,
  *   startFailures?: number, notBefore?: number, followUpAt?: number,
  * }} Item
  */
@@ -71,6 +72,8 @@ const KEEP_MS = 30 * 24 * HOUR;
 const OUTAGE_NOTICE_MS = 10 * MINUTE;
 /** A run that still works after this many job timeouts is given up on. */
 const STILL_RUNNING_FACTOR = 3;
+/** How long a session is asked about a run from before a restart, while the host cannot say yet. A host takes seconds to start. */
+const ASK_SESSION_MS = 5 * MINUTE;
 const HANDLED_KEPT = 200;
 /**
  * GitHub's list of open review requests can lag behind a submitted review. A request that
@@ -143,7 +146,8 @@ export function emptyState() {
  *   send: (message: { channel: string, target: string, text: string, threadId?: string }) => Promise<{ messageId: string }>,
  *   sessionKeyFor: (reportTo: { channel: string, id: string }, messageId: string) => string,
  *   startRun: (run: { sessionKey: string, message: string, idempotencyKey: string }) => Promise<{ runId?: string }>,
- *   checkRun: (run: { runId: string, sessionKey: string }) => Promise<"running" | "ok" | "error" | "unknown">,
+ *   checkRun: (run: { runId: string, sessionKey: string }) => Promise<"running" | "yielded" | "ok" | "error" | "unknown">,
+ *   endedWell?: (run: { runId: string, sessionKey: string }) => Promise<boolean>,
  *   health: { failure(err: Error): void, ok(): void },
  *   logger: { info(m: string): void, warn(m: string): void, error(m: string): void },
  *   now?: () => number,
@@ -151,7 +155,9 @@ export function emptyState() {
  *   stopping?: () => boolean,
  *   hostStartedAt?: number,
  * }} deps `hostStartedAt` is when the process started that carries the runs. A run from
- *   before that is over
+ *   before that is over, and the host has forgotten how it ended. `endedWell` asks the run's
+ *   session instead, and throws while it cannot say. `checkRun` answers "yielded" for a run
+ *   that goes on under another ID
  */
 export function createEngine(deps) {
   const { settings, github, logger, now = Date.now, settleMs = SETTLE_MS, hostStartedAt = 0 } = deps;
@@ -186,6 +192,8 @@ export function createEngine(deps) {
   let me;
   /** Repositories in review rules that are not there, or not private. They are announced and left out of the search. @type {Set<string>} */
   const unseen = new Set();
+  /** Since when the session of a run from before a restart is asked without an answer, by key. @type {Map<string, number>} */
+  const asking = new Map();
   let lastHealth = "";
 
   const save = () => deps.store.save(state);
@@ -684,15 +692,41 @@ export function createEngine(deps) {
     }
   }
 
+  /**
+   * How a run from before a restart of the host ended. A restart ends every run in it, and
+   * OpenClaw does not take up one that a plugin started. It answers for such a run as for one
+   * that still works, also when the run had ended well: a restart waits for running work and
+   * follows within a second of its end, sooner than the next pass. The run's session still
+   * knows. Undefined means that it cannot be asked yet.
+   *
+   * A run that went on under another ID is not asked about: its session shows how the first
+   * part ended, not the whole. It counts as cut off.
+   * @param {Item} item @param {string} runId @param {string} sessionKey @returns {Promise<"ok" | "error" | undefined>}
+   */
+  async function beforeRestart(item, runId, sessionKey) {
+    let well = false;
+    if (deps.endedWell && !item.yielded) {
+      try {
+        well = await deps.endedWell({ runId, sessionKey });
+      } catch {
+        // The host is still starting. That has an end, or the run would hold its slot for good.
+        const since = asking.get(item.key) ?? now();
+        asking.set(item.key, since);
+        if (now() - since < ASK_SESSION_MS) return undefined;
+      }
+    }
+    asking.delete(item.key);
+    logger.info(`github-events: ${item.rule} ${item.label} ${well ? "had ended well before a restart" : "was cut off by a restart"}`);
+    return well ? "ok" : "error";
+  }
+
   /** @param {Map<string, Rule>} ruleByName */
   async function settle(ruleByName) {
     for (const item of Object.values(state.items)) {
       if (item.status !== "active") continue;
       const listed = reviewList?.has(item.key);
       const rule = reviewList?.get(item.key)?.rule ?? ruleByName.get(item.rule);
-      // A restart of the host ends every run in it, and OpenClaw does not take up one that a
-      // plugin started. It goes on answering for such a run as for one that still works, so
-      // without this the run would hold its slot for three times the time a run may take.
+      // From before a restart of the host. See `beforeRestart`.
       const cutOff = (item.startedAt ?? 0) < hostStartedAt;
       if (item.outcome === undefined && !item.runId && (cutOff || now() - (item.startedAt ?? now()) >= settings.jobTimeoutSeconds * 1000)) {
         // The host started it without naming it, so nobody can ask how it went. It ends by time,
@@ -704,11 +738,16 @@ export function createEngine(deps) {
         let status = await deps.checkRun({ runId: item.runId, sessionKey: item.sessionKey }).catch(() => /** @type {const} */ ("unknown"));
         const age = now() - (item.startedAt ?? now());
         const timeout = settings.jobTimeoutSeconds * 1000;
+        if (status === "yielded") {
+          item.yielded = true; // saved, because a restart forgets under which ID it went on
+          status = "running";
+        }
         if (status === "running" && age >= timeout * STILL_RUNNING_FACTOR) status = "error";
         if (status === "unknown" && age >= timeout) status = "error";
         if (status !== "ok" && cutOff) {
-          status = "error";
-          logger.info(`github-events: ${item.rule} ${item.label} was cut off by a restart`);
+          const ended = await beforeRestart(item, item.runId, item.sessionKey);
+          if (ended === undefined) continue;
+          status = ended;
         }
         if (status === "ok" || status === "error") {
           item.outcome = status;
@@ -926,6 +965,7 @@ export function createEngine(deps) {
     delete next.notBefore;
     delete next.outcome;
     delete next.endedAt;
+    delete next.yielded;
     resolve(`start:${candidate.key}:`);
     Object.assign(next, { status: "active", round, attempt: attemptNo, startedAt: now(), runId: started.runId, sessionKey });
     state.days.runs[rule.name] = runsToday(rule.name) + 1;

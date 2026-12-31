@@ -118,7 +118,7 @@ export function createSender({ sendBatch, agentId, config }) {
 export function createRunCheck(subagent, getSession) {
   /** @type {Map<string, string>} */
   const current = new Map();
-  /** @param {{ runId: string, sessionKey: string }} run @returns {Promise<"running" | "ok" | "error" | "unknown">} */
+  /** @param {{ runId: string, sessionKey: string }} run @returns {Promise<"running" | "yielded" | "ok" | "error" | "unknown">} */
   return async function checkRun({ runId, sessionKey }) {
     const id = current.get(runId) ?? runId;
     const res = await subagent.waitForRun({ runId: id, timeoutMs: 500 });
@@ -129,12 +129,32 @@ export function createRunCheck(subagent, getSession) {
         ? await subagent.getCurrentExecution?.({ sessionKey, sessionId: entry.sessionId, lifecycleRevision: entry.lifecycleRevision ?? null, taskRunId: runId })
         : undefined;
       if (next?.runId && next.runId !== id) current.set(runId, next.runId);
-      return "running";
+      return "yielded"; // still at work, and the engine remembers that it went on under another ID
     }
     if (res.status === "pending" || (res.status === "timeout" && res.endedAt == null)) return "running";
     current.delete(runId);
     if (res.status === "ok") return "ok";
     return res.status === "error" || res.status === "timeout" ? "error" : "unknown";
+  };
+}
+
+/**
+ * How a run from before a restart of the Gateway ended. The Gateway has forgotten the run, but
+ * its session has not: the last assistant message carries the ID of the run that wrote it and
+ * the reason it stopped. True only when that message is the last one of an assistant in the
+ * session, belongs to this run, and stopped by itself. Anything else, also a session without
+ * the ID, is "not known to have ended well", and the run is tried again. Throws while the
+ * Gateway cannot say, which it cannot while it starts.
+ *
+ * @param {any} subagent `api.runtime.subagent`
+ */
+export function createEndCheck(subagent) {
+  /** @param {{ runId: string, sessionKey: string }} run */
+  return async function endedWell({ runId, sessionKey }) {
+    const answer = await subagent.getSessionMessages({ sessionKey, limit: 50 });
+    if (!Array.isArray(answer?.messages)) throw new Error("the session returned no list of messages");
+    const last = answer.messages.findLast((/** @type {any} */ m) => m?.role === "assistant");
+    return last?.__openclaw?.runId === runId && last.stopReason === "stop";
   };
 }
 

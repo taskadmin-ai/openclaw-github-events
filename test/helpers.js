@@ -136,6 +136,7 @@ export function harness(source, config = {}, deps = {}) {
   const h = {
     clock: T0, source, gh: fakeGitHub(), sent: [], started: [], runs: {}, saved: undefined, sendDown: false, startDown: false,
     failures: [], logs: [], unreadable: undefined, hostStartedAt: 0,
+    sessions: {}, sessionDown: false, // what the session of each run says about its end, after a restart
   };
   const settings = resolveSettings({ allowedRepos: ["acme"], rulesFile: "/x", ...config }, { GH_TOKEN: "t" });
   let lastSource;
@@ -170,17 +171,25 @@ export function harness(source, config = {}, deps = {}) {
         return { runId };
       },
       checkRun: async ({ runId }) => h.runs[runId] ?? "unknown",
+      endedWell: async ({ runId }) => {
+        if (h.sessionDown) throw new Error("the host is still starting");
+        return h.sessions[runId] === "stop";
+      },
       health: { failure: (e) => h.failures.push(e.message), ok: () => h.failures.push("ok") },
       logger: { info: (m) => h.logs.push(m), warn: (m) => h.logs.push(m), error: (m) => h.logs.push(m) },
     });
   };
   h.boot();
-  // The Gateway restarts: every run in it is gone. `h.runs` is left as it is, because OpenClaw
-  // goes on answering "running" for a run it no longer has. `h.boot()` alone is a reload of the
-  // plugin, where the process and its runs go on.
+  // The Gateway restarts: every run in it is gone. OpenClaw goes on answering "running" for a
+  // run it no longer has, also for one that had ended. The run's session keeps how it ended.
+  // `h.boot()` alone is a reload of the plugin, where the process and its runs go on.
   h.restart = () => {
     h.clock += 1000; // it takes a moment
     h.hostStartedAt = h.clock;
+    for (const id of Object.keys(h.runs)) {
+      h.sessions[id] ??= h.runs[id] === "ok" ? "stop" : "aborted";
+      h.runs[id] = "running";
+    }
     h.boot();
   };
   h.tick = async (ms = 61_000) => { h.clock += ms; await h.engine.tick(); };

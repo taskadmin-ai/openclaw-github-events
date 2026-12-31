@@ -6,7 +6,7 @@ import { createEngine } from "./src/engine.js";
 import { errorText } from "./src/messages.js";
 import { createGitHub, createPrivateCheck } from "./src/github.js";
 import { createRulesStore } from "./src/rules.js";
-import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
+import { createCommittedCheck, createEndCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "./src/runtime.js";
 import { resolveModel, resolveSettings } from "./src/settings.js";
 
 const PLUGIN_ID = "github-events";
@@ -79,6 +79,7 @@ export default definePluginEntry({
           },
           checkRun: createRunCheck(api.runtime.subagent, (sessionKey) =>
             api.runtime.agent.session.getSessionEntryAsync({ agentId: settings.agentId, sessionKey })),
+          endedWell: createEndCheck(api.runtime.subagent),
           health: {
             failure: (err) => ctx.serviceHealth?.reportFailure(err),
             ok: () => ctx.serviceHealth?.clearFailure(),

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { code, count, errorText, followUpMessage, label, marked, openingMessage, plain, plural } from "../src/messages.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { createGitHub } from "../src/github.js";
-import { createCommittedCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
+import { createCommittedCheck, createEndCheck, createPoller, createRunCheck, createSender, createStateStore, threadSessionKey } from "../src/runtime.js";
 import { resolveModel, resolveSettings } from "../src/settings.js";
 
 // A shell may already set what protects a Git lookup. The tests start from an environment without it.
@@ -181,10 +181,39 @@ test("a yielded run is followed to its end", async () => {
     waitForRun: async ({ runId }) => answers[runId], getCurrentExecution: async () => ({ runId: "r2", generation: 1 }),
   }, async () => ({ sessionId: "s" }));
   const ask = () => check({ runId: "r1", sessionKey: "k" });
-  assert.equal(await ask(), "running");
+  assert.equal(await ask(), "yielded", "still at work, and the engine is told that it goes on under another ID");
   assert.equal(await ask(), "running");
   answers.r2 = { status: "ok" };
   assert.equal(await ask(), "ok");
+});
+
+test("how a run from before a restart ended is read from its session", async () => {
+  const said = (runId, stopReason, more = {}) => ({ role: "assistant", stopReason, __openclaw: { runId }, ...more });
+  const seen = [];
+  let messages = [];
+  const endedWell = createEndCheck({ getSessionMessages: async (params) => { seen.push(params); return { messages }; } });
+  const ask = () => endedWell({ runId: "r1", sessionKey: "k" });
+
+  messages = [{ role: "user" }, said("r1", "toolUse"), { role: "toolResult" }, said("r1", "stop")];
+  assert.equal(await ask(), true);
+  assert.deepEqual(seen[0], { sessionKey: "k", limit: 50 });
+  messages = [said("r1", "toolUse"), said("r1", "aborted", { errorCode: "OPENCLAW_RESTART_ABORT" })];
+  assert.equal(await ask(), false, "cut off");
+  messages = [said("r1", "stop"), said("r1", "toolUse"), { role: "toolResult" }];
+  assert.equal(await ask(), false, "an earlier message that stopped is not the end of the run");
+  messages = [said("r1", "stop"), { role: "user" }, said("r2", "stop")];
+  assert.equal(await ask(), false, "the last word in the session belongs to another run");
+  messages = [{ role: "assistant", stopReason: "stop" }];
+  assert.equal(await ask(), false, "without the ID of the run nothing is known");
+  for (const odd of [[], [null, "text", { role: "user" }]]) {
+    messages = odd;
+    assert.equal(await ask(), false);
+  }
+  // No list at all is no answer. The engine asks again.
+  messages = undefined;
+  await assert.rejects(ask(), /no list of messages/);
+  const starting = createEndCheck({ getSessionMessages: async () => { throw new Error("unavailable"); } });
+  await assert.rejects(starting({ runId: "r1", sessionKey: "k" }), /unavailable/);
 });
 
 test("thread sessions follow the chat channel's own naming", () => {
